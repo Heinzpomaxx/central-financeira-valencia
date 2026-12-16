@@ -164,7 +164,7 @@ async function Parametros({ emp }: { emp: string }) {
         <Campo rotulo="Alerta de concentração de pagamentos no dia (R$)"><input name="limiteConcentracaoDia" defaultValue={n(c.limiteConcentracaoDia)} className="campo" /></Campo>
         <Campo rotulo="Alerta de conta sem documento após (dias)"><input name="diasSemDocumentoAlerta" type="number" min={0} defaultValue={c.diasSemDocumentoAlerta} className="campo" /></Campo>
         <Campo rotulo="Alerta de pagamento sem confirmação do banco após (dias)"><input name="diasSemConfirmacaoBanco" type="number" min={0} defaultValue={c.diasSemConfirmacaoBanco} className="campo" /></Campo>
-        <Campo rotulo="Valor fora do padrão quando passar de (× a média)" ajuda="Ex.: 1,5 = 50% acima da média dos últimos 6 meses do fornecedor."><input name="fatorValorForaPadrao" defaultValue={n(c.fatorValorForaPadrao)} className="campo" /></Campo>
+        <Campo rotulo="Valor fora do padrão quando passar de (× a média)" ajuda="Ex.: 1,5 = 50% acima da média das últimas 6 contas do fornecedor."><input name="fatorValorForaPadrao" defaultValue={n(c.fatorValorForaPadrao)} className="campo" /></Campo>
         <fieldset className="md:col-span-2"><legend className="rotulo">Perfis que precisam de verificação em duas etapas (2FA)</legend>
           <div className="flex flex-wrap gap-4">{PERFIS.map((p) => <label key={p} className="flex items-center gap-2 text-sm"><input type="checkbox" name={`2fa_${p}`} defaultChecked={c.exigir2faPerfis.includes(p)} disabled={p === "ADMIN"} />{NOME_PERFIL[p]}</label>)}
             <input type="hidden" name="2fa_ADMIN" value="on" /></div></fieldset>

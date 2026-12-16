@@ -45,7 +45,7 @@ export default async function LayoutPainel({ children }: { children: React.React
   const atrasadas = rotinas.filter((r) => r.atrasada && r.rotina !== "resumo");
   const aviso = atrasadas.length ? (
     <div className="no-print bg-red-600 px-4 py-2 text-center text-sm font-semibold text-white">
-      Atenção: {atrasadas.map((r) => r.nome).join(", ")} sem execução recente. Lembretes podem não estar saindo. <a className="underline" href="/saude">Ver saúde do sistema</a>
+      Atenção: {atrasadas.map((r) => r.nome).join(", ")} sem execução recente. Avisos, verificações ou backups podem não estar acontecendo. <a className="underline" href="/saude">Ver saúde do sistema</a>
     </div>
   ) : null;
   return (

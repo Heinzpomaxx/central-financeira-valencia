@@ -1,0 +1,54 @@
+# Produção simples num servidor: banco, migração, site, worker e backup diário.
+# Antes de subir: copie .env.example para .env e preencha. Coloque um proxy com HTTPS (Caddy, Nginx) na frente da porta 3000.
+services:
+  banco:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cfv
+      POSTGRES_USER: cfv
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+    volumes: [dados_banco:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U cfv"], interval: 10s, retries: 10 }
+
+  migrar:
+    build: .
+    env_file: .env
+    environment: { DATABASE_URL: "postgresql://cfv:${POSTGRES_PASSWORD}@banco:5432/cfv" }
+    command: ["npx", "prisma", "migrate", "deploy"]
+    depends_on: { banco: { condition: service_healthy } }
+
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment: { DATABASE_URL: "postgresql://cfv:${POSTGRES_PASSWORD}@banco:5432/cfv", STORAGE_DIR: /dados/anexos, BACKUP_MONITORAR: "true" }
+    ports: ["127.0.0.1:3000:3000"]
+    volumes: [anexos:/dados/anexos]
+    depends_on: { migrar: { condition: service_completed_successfully } }
+
+  worker:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment: { DATABASE_URL: "postgresql://cfv:${POSTGRES_PASSWORD}@banco:5432/cfv", STORAGE_DIR: /dados/anexos, BACKUP_MONITORAR: "true" }
+    command: ["npm", "run", "worker"]
+    volumes: [anexos:/dados/anexos]
+    depends_on: { migrar: { condition: service_completed_successfully } }
+
+  backup:
+    image: postgres:16   # já traz pg_dump e psql na mesma versão do banco
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: "postgresql://cfv:${POSTGRES_PASSWORD}@banco:5432/cfv"
+      BACKUP_DIR: /backups
+      STORAGE_DIR: /dados/anexos
+      RETER_DIAS: "30"
+    # Um backup ao subir e depois a cada 24 h. Falhas ficam registradas e viram alerta em Saúde do sistema.
+    command: ["sh", "-c", "while true; do sh /scripts/backup.sh || echo 'BACKUP FALHOU'; sleep 86400; done"]
+    volumes: [anexos:/dados/anexos, ./backups:/backups, ./scripts:/scripts:ro]
+    depends_on: { migrar: { condition: service_completed_successfully } }
+
+volumes:
+  dados_banco:
+  anexos:

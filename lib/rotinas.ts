@@ -11,8 +11,11 @@ export const ROTINAS = {
   deteccoes: { nome: "Detecções preventivas", intervaloMin: 60 },
   resumo: { nome: "Resumo diário (7h)", intervaloMin: 24 * 60 },
   ssw: { nome: "Sincronização SSW (simulada) e monitor de importação", intervaloMin: 30 },
+  backup: { nome: "Backup diário do banco e dos anexos", intervaloMin: 24 * 60 },
 } as const;
 export type NomeRotina = keyof typeof ROTINAS;
+/** O backup roda fora do Node (scripts/backup.sh); só é vigiado quando BACKUP_MONITORAR=true. */
+const rotinasVigiadas = () => (Object.keys(ROTINAS) as NomeRotina[]).filter((r) => r !== "backup" || process.env.BACKUP_MONITORAR === "true");
 
 /** Executa uma rotina registrando início, fim e resultado. Erros são gravados, nunca engolidos. */
 export async function executar<T>(rotina: NomeRotina, fn: () => Promise<T>): Promise<T> {
@@ -76,7 +79,8 @@ export async function rotinaSsw(agora = new Date()) {
 /** Saúde: rotinas sem execução bem-sucedida dentro de 3x o intervalo esperado. */
 export async function estadoRotinas(agora = new Date()) {
   const r = [] as { rotina: NomeRotina; nome: string; ultimaOk: Date | null; ultimaFalha: Date | null; erro: string | null; atrasada: boolean }[];
-  for (const [k, v] of Object.entries(ROTINAS) as [NomeRotina, (typeof ROTINAS)[NomeRotina]][]) {
+  for (const k of rotinasVigiadas()) {
+    const v = ROTINAS[k];
     const ok = await db.execucaoRotina.findFirst({ where: { rotina: k, sucesso: true }, orderBy: { inicio: "desc" } });
     const falha = await db.execucaoRotina.findFirst({ where: { rotina: k, sucesso: false }, orderBy: { inicio: "desc" } });
     const limite = v.intervaloMin * 3 * 60_000;

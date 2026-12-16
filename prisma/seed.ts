@@ -25,6 +25,11 @@ let semente = 20261216;
 const rnd = () => ((semente = (semente * 1103515245 + 12345) % 2147483648) / 2147483648);
 
 export async function limparTudo() {
+  // Proteção: isto APAGA TODOS OS DADOS. Só roda em ambiente de demonstração ou de teste.
+  const url = process.env.DATABASE_URL ?? "";
+  if (process.env.DEMO !== "true" && !/test/i.test(url)) {
+    throw new Error("Recusado: o seed de demonstração apaga todos os dados. Defina DEMO=true apenas em ambiente de demonstração.");
+  }
   await db.$executeRawUnsafe(`ALTER TABLE "Auditoria" DISABLE TRIGGER USER`);
   const tabelas = ["Notificacao", "EmailSimulado", "Alerta", "Excecao", "Pagamento", "MovimentoBancario", "ArquivoBancario", "Aprovacao", "Anexo", "Conta", "Recorrencia", "RegraAprovacao", "DadoBancarioFornecedor", "Fornecedor", "Categoria", "CentroCusto", "DivergenciaImportacao", "Importacao", "Ausencia", "Sessao", "PapelUsuario", "Usuario", "Filial", "Configuracao", "Empresa", "Feriado", "Auditoria", "ExecucaoRotina", "SimuladorSsw"];
   await db.$executeRawUnsafe(`TRUNCATE ${tabelas.map((t) => `"${t}"`).join(", ")} RESTART IDENTITY CASCADE`);
