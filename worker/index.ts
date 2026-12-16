@@ -35,8 +35,10 @@ async function rodar(nome: string, fn: () => Promise<unknown>) {
 
 /** Ao subir (inclusive depois de uma queda), recupera o que ficou para trás. */
 async function recuperar() {
-  await rodar("lembretes (recuperação)", () => rotinaLembretes());
+  // Ordem importa: detecções e SSW podem criar contas, que já entram nos lembretes.
   await rodar("detecções (recuperação)", () => rotinaDeteccoes());
+  await rodar("SSW (recuperação)", () => rotinaSsw());
+  await rodar("lembretes (recuperação)", () => rotinaLembretes());
   const hoje = iso(hojeSP());
   const resumoHoje = await db.execucaoRotina.findFirst({ where: { rotina: "resumo", sucesso: true, inicio: { gte: new Date(`${hoje}T03:00:00Z`) } } });
   if (!resumoHoje && horaSP() >= 7) await rodar("resumo diário (recuperação)", () => rotinaResumo());

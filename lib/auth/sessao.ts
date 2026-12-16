@@ -88,3 +88,13 @@ export async function registrarAcessoNegado(ator: Ator, acao: string, alvo: stri
 export function filtroFilial(filiais: string[] | null) {
   return filiais === null ? {} : { filialId: { in: filiais } };
 }
+
+/** Para páginas: sem permissão, registra a tentativa e volta para o início com aviso (em vez de erro 500). */
+export async function exigirPagina(acao: Acao) {
+  const u = await exigirUsuario();
+  if (!pode(u.papeis, acao)) {
+    await registrarAcessoNegado(u.ator, acao, null);
+    redirect(`/?erro=${encodeURIComponent("Seu perfil não tem acesso a essa tela. A tentativa foi registrada.")}`);
+  }
+  return u;
+}
