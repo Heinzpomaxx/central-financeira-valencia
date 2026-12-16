@@ -209,28 +209,45 @@ export async function criarConta(
 
 // ───────────────────────── Edição ─────────────────────────
 
+export class PagamentoEmAndamento extends RegraNegocio {}
+
 export async function editarConta(db: DbLike, ator: Ator, id: string, mudancas: Partial<DadosConta>) {
   const antes = await db.conta.findUniqueOrThrow({ where: { id } });
   if (antes.situacao === "PAGA" || antes.situacao === "CANCELADA") throw new RegraNegocio("Conta encerrada não pode ser alterada.");
   const venc = mudancas.vencimento ?? antes.vencimento;
   const filialId = mudancas.filialId ?? antes.filialId;
   const categoriaId = mudancas.categoriaId ?? antes.categoriaId;
+  const valor = mudancas.valor ?? Number(antes.valor);
+  const valorMudou = Math.abs(valor - Number(antes.valor)) > 0.005;
+  // Valor, categoria e filial decidem as alçadas.
+  const regraMudou = valorMudou || categoriaId !== antes.categoriaId || filialId !== antes.filialId;
+  if (valorMudou && (await db.pagamento.count({ where: { contaId: id, situacao: "ENVIADO_BANCO" } }))) {
+    throw new PagamentoEmAndamento("Há um pagamento já enviado ao banco com o valor antigo. Resolva no banco e registre a rejeição ou a confirmação antes de mudar o valor.");
+  }
   const vencEf = await calcularVencimentoEfetivo(db, filialId, categoriaId, venc);
-  const valorMudou = mudancas.valor !== undefined && Math.abs(mudancas.valor - Number(antes.valor)) > 0.005;
   const { empresaId: _e, ...resto } = mudancas;
-  const depois = await db.conta.update({
+  let depois = await db.conta.update({
     where: { id },
     data: { ...resto, vencimentoEfetivo: vencEf, versao: { increment: 1 } } as never,
   });
-  // Valor alterado após aprovação: exige nova aprovação.
-  if (valorMudou && ["APROVADA", "PROGRAMADA"].includes(antes.situacao)) {
-    const niveis = await regrasAplicaveis(db, { empresaId: antes.empresaId, valor: mudancas.valor!, categoriaId, filialId });
+  let novaSituacao: SituacaoConta = antes.situacao;
+  let cancelarProgramados = valorMudou;
+  // Mudou algo que define a alçada depois da aprovação: refaz a aprovação conforme as regras atuais.
+  if (regraMudou && ["APROVADA", "PROGRAMADA"].includes(antes.situacao)) {
+    const niveis = await regrasAplicaveis(db, { empresaId: antes.empresaId, valor, categoriaId, filialId });
     if (niveis.length) {
       await db.aprovacao.deleteMany({ where: { contaId: id, decisao: null } });
-      await db.aprovacao.createMany({ data: niveis.map((n) => ({ contaId: id, nivel: n.nivel, regraNome: n.nome + " (reaprovação por alteração de valor)", perfilMinimo: n.perfilMinimo })) });
-      await db.conta.update({ where: { id }, data: { situacao: "AGUARDANDO_APROVACAO" } });
+      await db.aprovacao.createMany({ data: niveis.map((n) => ({ contaId: id, nivel: n.nivel, regraNome: `${n.nome} (reaprovação por alteração)`, perfilMinimo: n.perfilMinimo })) });
+      novaSituacao = "AGUARDANDO_APROVACAO";
+      cancelarProgramados = true;
     }
   }
+  // Pagamento programado com valor antigo (ou sem aprovação válida) não pode seguir.
+  if (cancelarProgramados) {
+    const n = await db.pagamento.updateMany({ where: { contaId: id, situacao: "PROGRAMADO" }, data: { situacao: "CANCELADO", motivoRejeicao: "Conta alterada depois da programação" } });
+    if (n.count && novaSituacao === "PROGRAMADA") novaSituacao = "APROVADA";
+  }
+  if (novaSituacao !== antes.situacao) depois = await db.conta.update({ where: { id }, data: { situacao: novaSituacao } });
   await auditar(db, ator, "CONTA_ALTERADA", "Conta", id, antes, depois);
   return depois;
 }
@@ -246,7 +263,9 @@ export async function decidirAprovacao(
   const pendente = conta.aprovacoes.find((a) => !a.decisao);
   if (!pendente) throw new RegraNegocio("Não há etapa de aprovação pendente.");
   if (conta.criadoPorId === ator.id) throw new AcessoNegado("Quem lançou a conta não pode aprová-la (segregação de funções).");
-  if (conta.aprovacoes.some((a) => a.usuarioId === ator.id)) throw new AcessoNegado("A mesma pessoa não pode aprovar dois níveis da mesma conta.");
+  // Só conta a rodada atual: numa reaprovação, quem aprovou a versão anterior pode aprovar de novo (um nível só).
+  const inicioRodada = Math.min(...conta.aprovacoes.filter((a) => !a.decisao).map((a) => a.criadoEm.getTime()));
+  if (conta.aprovacoes.some((a) => a.usuarioId === ator.id && a.criadoEm.getTime() >= inicioRodada)) throw new AcessoNegado("A mesma pessoa não pode aprovar dois níveis da mesma conta.");
   if (maiorNivel(papeis, conta.filialId) < NIVEL_PERFIL[pendente.perfilMinimo]) {
     throw new AcessoNegado("Sua alçada não cobre este nível de aprovação.");
   }

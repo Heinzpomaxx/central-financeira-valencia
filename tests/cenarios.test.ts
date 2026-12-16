@@ -6,7 +6,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { db } from "@/lib/db";
 import { semear } from "@/prisma/seed";
 import { hojeSP, somarDias, diferencaDias, dia, iso, competencia } from "@/lib/datas";
-import { criarConta, DuplicidadeSuspeita, programarPagamento, marcarEnviadoAoBanco, registrarExcecao, decidirAprovacao, confirmarPagamentoManual } from "@/lib/dominio/contas";
+import { criarConta, DuplicidadeSuspeita, programarPagamento, marcarEnviadoAoBanco, registrarExcecao, decidirAprovacao, confirmarPagamentoManual, editarConta, PagamentoEmAndamento } from "@/lib/dominio/contas";
 import { gerarLembretes, entregarPendentes } from "@/lib/notificacoes/motor";
 import { transporteSimulado } from "@/lib/notificacoes/email";
 import { verificarRecorrencias } from "@/lib/deteccoes";
@@ -297,5 +297,44 @@ describe("Relatórios", () => {
     const v = await montarRelatorio("vencidas", { empresaId: E, filiais: null }, {});
     expect(v.linhas.length).toBeGreaterThan(0);
     expect(v.linhas.every((l) => Number(l.dias) > 0)).toBe(true);
+  });
+});
+
+describe("Alterações depois da aprovação", () => {
+  const papeis = async (n: string) => (await db.papelUsuario.findMany({ where: { usuarioId: U[n] } })).map((p) => ({ perfil: p.perfil, filialId: p.filialId }));
+
+  it("mudar a categoria de uma conta aprovada e programada refaz a aprovação e cancela o pagamento programado", async () => {
+    const regra = await db.regraAprovacao.create({ data: { empresaId: E, nome: "Tributos — gestor (teste)", valorMinimo: 0, categoriaId: CAT["Tributos federais"], nivel: 2, perfilMinimo: "GESTOR" } });
+    try {
+      const c = await novaConta({ vencimento: somarDias(hoje, 20), valor: 1500 }); // só o nível 1 (analista)
+      await decidirAprovacao(db, ator("Juliana"), await papeis("Juliana"), c.id, "APROVADA");
+      const pg = await programarPagamento(db, ator("Juliana"), c.id, { data: somarDias(hoje, 20), banco: "Bradesco" });
+      await editarConta(db, ator("Marcos"), c.id, { categoriaId: CAT["Tributos federais"] });
+      expect((await db.conta.findUniqueOrThrow({ where: { id: c.id } })).situacao).toBe("AGUARDANDO_APROVACAO");
+      expect((await db.pagamento.findUniqueOrThrow({ where: { id: pg.id } })).situacao).toBe("CANCELADO");
+      // Nova rodada: quem aprovou a versão anterior pode aprovar de novo, mas não dois níveis desta rodada.
+      await decidirAprovacao(db, ator("Juliana"), await papeis("Juliana"), c.id, "APROVADA");
+      await expect(decidirAprovacao(db, ator("Juliana"), await papeis("Juliana"), c.id, "APROVADA")).rejects.toThrow(/dois níveis/);
+      await decidirAprovacao(db, ator("Fernanda"), await papeis("Fernanda"), c.id, "APROVADA");
+      expect((await db.conta.findUniqueOrThrow({ where: { id: c.id } })).situacao).toBe("APROVADA");
+    } finally {
+      await db.regraAprovacao.update({ where: { id: regra.id }, data: { ativa: false } });
+    }
+  });
+
+  it("mudar o valor cancela o pagamento programado e é bloqueado se o pagamento já foi enviado ao banco", async () => {
+    const c = await novaConta({ vencimento: somarDias(hoje, 12), valor: 810.4 }); // abaixo das alçadas: já nasce aprovada
+    expect(c.situacao).toBe("APROVADA");
+    const pg1 = await programarPagamento(db, ator("Juliana"), c.id, { data: somarDias(hoje, 12), banco: "Banco Inter" });
+    await editarConta(db, ator("Marcos"), c.id, { valor: 845.9 });
+    expect((await db.pagamento.findUniqueOrThrow({ where: { id: pg1.id } })).situacao).toBe("CANCELADO");
+    expect((await db.conta.findUniqueOrThrow({ where: { id: c.id } })).situacao).toBe("APROVADA");
+
+    const pg2 = await programarPagamento(db, ator("Juliana"), c.id, { data: somarDias(hoje, 12), banco: "Banco Inter" });
+    await marcarEnviadoAoBanco(db, ator("Juliana"), pg2.id);
+    await expect(editarConta(db, ator("Marcos"), c.id, { valor: 900 })).rejects.toBeInstanceOf(PagamentoEmAndamento);
+    expect(Number((await db.conta.findUniqueOrThrow({ where: { id: c.id } })).valor)).toBe(845.9);
+    // Mudar só a descrição continua permitido.
+    await editarConta(db, ator("Marcos"), c.id, { descricao: "Descrição corrigida" });
   });
 });

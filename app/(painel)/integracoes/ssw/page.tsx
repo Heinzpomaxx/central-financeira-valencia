@@ -14,6 +14,7 @@ const NOME_DIV: Record<string, { rotulo: string; tom: "vermelho" | "ambar" | "az
   PAGA_NO_SSW: { rotulo: "Paga no SSW, sem confirmação", tom: "ambar" },
   CANCELADA_NO_SSW: { rotulo: "Cancelada no SSW", tom: "ambar" },
   ALTERADA: { rotulo: "Alterada no SSW", tom: "azul" },
+  CONFLITO_PAGAMENTO: { rotulo: "Pagamento em andamento", tom: "vermelho" },
 };
 
 export default async function IntegracaoSsw({ searchParams }: { searchParams: Promise<{ ok?: string; erro?: string }> }) {

@@ -13,7 +13,7 @@ import Papa from "papaparse";
 import type { DbLike } from "../db";
 import { db as dbPadrao } from "../db";
 import { auditar, type Ator, SISTEMA } from "../auditoria";
-import { criarConta, editarConta, normalizarDocumento, soDigitos, verificarDuplicidade, SITUACOES_ABERTAS } from "../dominio/contas";
+import { criarConta, editarConta, normalizarDocumento, soDigitos, verificarDuplicidade, SITUACOES_ABERTAS, PagamentoEmAndamento } from "../dominio/contas";
 import { abrirAlerta, resolverAusentes } from "../dominio/alertas";
 import { dia, fmtDataHoraSP, iso, brl } from "../datas";
 
@@ -214,8 +214,14 @@ export async function importarLinhas(
           continue;
         }
         if (mud.length) {
-          await editarConta(tx, ator, existente.id, patch as never);
-          div.push({ linha: l.linha, idSsw: l.idSsw, tipo: "ALTERADA", detalhe: mud.join("; ") });
+          try {
+            await editarConta(tx, ator, existente.id, patch as never);
+            div.push({ linha: l.linha, idSsw: l.idSsw, tipo: "ALTERADA", detalhe: mud.join("; ") });
+          } catch (e) {
+            if (!(e instanceof PagamentoEmAndamento)) throw e;
+            div.push({ linha: l.linha, idSsw: l.idSsw, tipo: "CONFLITO_PAGAMENTO", detalhe: `Mudou no SSW (${mud.join("; ")}), mas há pagamento enviado ao banco com o valor antigo. Não aplicado: confira com o banco.` });
+            continue;
+          }
         }
         if (sitMudou) await tx.conta.update({ where: { id: existente.id }, data: { situacaoSsw: l.situacao ?? null } });
         alteradas++;

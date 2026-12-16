@@ -92,7 +92,8 @@ export async function salvarEdicao(fd: FormData) {
 
 async function acaoConta(fd: FormData, fn: (u: Awaited<ReturnType<typeof exigirUsuario>>, contaId: string) => Promise<string>) {
   const id = txt(fd, "contaId");
-  const url = txt(fd, "voltar") || `/contas/${id}`;
+  const pedido = txt(fd, "voltar");
+  const url = pedido.startsWith("/") && !pedido.startsWith("//") ? pedido : `/contas/${id}`; // só caminhos internos
   let ok = "";
   try { ok = await fn(await exigirUsuario(), id); }
   catch (e) { voltar(url, "erro", msg(e)); }
@@ -101,6 +102,14 @@ async function acaoConta(fd: FormData, fn: (u: Awaited<ReturnType<typeof exigirU
 }
 
 async function filialDa(id: string) { return (await db.conta.findUniqueOrThrow({ where: { id } })).filialId; }
+
+/** A permissão é checada pela filial da conta; o pagamento precisa ser DESSA conta. */
+async function pagamentoDa(contaId: string, fd: FormData) {
+  const pagamentoId = txt(fd, "pagamentoId");
+  const pg = await db.pagamento.findUnique({ where: { id: pagamentoId }, select: { contaId: true } });
+  if (!pg || pg.contaId !== contaId) throw new AcessoNegado("Pagamento não pertence a esta conta.");
+  return pagamentoId;
+}
 
 export async function aprovar(fd: FormData) {
   await acaoConta(fd, async (_u, id) => {
@@ -126,21 +135,24 @@ export async function programar(fd: FormData) {
 export async function enviadoAoBanco(fd: FormData) {
   await acaoConta(fd, async (_u, id) => {
     const u = await exigirPermissao("pagamento.programar", await filialDa(id));
-    await db.$transaction((tx) => marcarEnviadoAoBanco(tx, u.ator, txt(fd, "pagamentoId")));
+    const pagamentoId = await pagamentoDa(id, fd);
+    await db.$transaction((tx) => marcarEnviadoAoBanco(tx, u.ator, pagamentoId));
     return "Registrado como agendado no banco. Aguardando confirmação (retorno CNAB, extrato ou comprovante).";
   });
 }
 export async function confirmarManual(fd: FormData) {
   await acaoConta(fd, async (_u, id) => {
     const u = await exigirPermissao("pagamento.confirmar", await filialDa(id));
-    const r = await db.$transaction((tx) => confirmarPagamentoManual(tx, u.ator, txt(fd, "pagamentoId"), { valorPago: numero(fd, "valorPago"), dataEfetiva: dia(txt(fd, "dataEfetiva")) }));
+    const pagamentoId = await pagamentoDa(id, fd);
+    const r = await db.$transaction((tx) => confirmarPagamentoManual(tx, u.ator, pagamentoId, { valorPago: numero(fd, "valorPago"), dataEfetiva: dia(txt(fd, "dataEfetiva")) }));
     return r.conferenciaPendente ? "Confirmação registrada. Por ser acima do limite, outra pessoa precisa conferir antes de a conta ficar paga." : "Pagamento confirmado com comprovante. Conta paga.";
   });
 }
 export async function conferir(fd: FormData) {
   await acaoConta(fd, async (_u, id) => {
     const u = await exigirPermissao("pagamento.conferir", await filialDa(id));
-    await db.$transaction((tx) => conferirPagamento(tx, u.ator, txt(fd, "pagamentoId")));
+    const pagamentoId = await pagamentoDa(id, fd);
+    await db.$transaction((tx) => conferirPagamento(tx, u.ator, pagamentoId));
     return "Conferência registrada. Conta paga.";
   });
 }
