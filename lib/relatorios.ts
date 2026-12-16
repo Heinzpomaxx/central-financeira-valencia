@@ -58,7 +58,7 @@ export async function montarRelatorio(tipo: TipoRelatorio, ctx: Ctx, f: FiltrosR
     case "pagas": {
       const pgs = await db.pagamento.findMany({ where: { situacao: "CONFIRMADO", dataEfetiva: { gte: p.de, lte: p.ate }, conta: filtroContas(ctx, f) }, include: { conta: { include: { fornecedor: true, filial: true, categoria: true } } }, orderBy: { dataEfetiva: "asc" } });
       const linhas = pgs.map((x) => {
-        const atraso = Math.max(0, diferencaDias(x.conta.vencimentoEfetivo, x.dataEfetiva!));
+        const atraso = Math.max(0, diferencaDias(x.dataEfetiva!, x.conta.vencimentoEfetivo));
         return { fornecedor: x.conta.fornecedor.nome, descricao: x.conta.descricao, filial: x.conta.filial.nome, categoria: x.conta.categoria.nome, vencimento: x.conta.vencimentoEfetivo, pagoEm: x.dataEfetiva, valor: num(x.valorPago), juros: num(x.juros), multa: num(x.multa), atraso, prazo: atraso ? "Em atraso" : "No prazo", evidencia: x.evidencia };
       });
       const atrasadas = linhas.filter((l) => l.atraso > 0).length;
@@ -70,7 +70,7 @@ export async function montarRelatorio(tipo: TipoRelatorio, ctx: Ctx, f: FiltrosR
     }
     case "vencidas": {
       const contas = await db.conta.findMany({ where: { ...filtroContas(ctx, f), situacao: { in: SITUACOES_ABERTAS }, vencimentoEfetivo: { lt: hoje } }, include: { fornecedor: true, filial: true, responsavel: true }, orderBy: { vencimentoEfetivo: "asc" } });
-      const linhas = contas.map((x) => ({ fornecedor: x.fornecedor.nome, descricao: x.descricao, filial: x.filial.nome, vencimento: x.vencimentoEfetivo, dias: diferencaDias(x.vencimentoEfetivo, hoje), valor: num(x.valor), situacao: NOME_SITUACAO[x.situacao], responsavel: x.responsavel?.nome ?? "SEM RESPONSÁVEL" }));
+      const linhas = contas.map((x) => ({ fornecedor: x.fornecedor.nome, descricao: x.descricao, filial: x.filial.nome, vencimento: x.vencimentoEfetivo, dias: diferencaDias(hoje, x.vencimentoEfetivo), valor: num(x.valor), situacao: NOME_SITUACAO[x.situacao], responsavel: x.responsavel?.nome ?? "SEM RESPONSÁVEL" }));
       return { titulo: "Contas vencidas em aberto", subtitulo: `Posição de ${fmtDia(hoje)} · ${linhas.length} contas`, colunas: [c("fornecedor", "Fornecedor"), c("descricao", "Descrição"), c("filial", "Filial"), c("vencimento", "Venceu em", "data"), c("dias", "Dias em atraso", "numero"), c("valor", "Valor", "moeda"), c("situacao", "Situação"), c("responsavel", "Responsável")], linhas, totais: { fornecedor: "Total", valor: soma(linhas, "valor") } };
     }
     case "juros": {
@@ -124,7 +124,7 @@ export async function montarRelatorio(tipo: TipoRelatorio, ctx: Ctx, f: FiltrosR
       for (const x of pgs) {
         const nome = x.conta.responsavel?.nome ?? "Sem responsável";
         const e = g.get(nome) ?? { nome, qtd: 0, noPrazo: 0, diasAtraso: 0, encargos: 0 };
-        const atraso = Math.max(0, diferencaDias(x.conta.vencimentoEfetivo, x.dataEfetiva!));
+        const atraso = Math.max(0, diferencaDias(x.dataEfetiva!, x.conta.vencimentoEfetivo));
         e.qtd++; if (!atraso) e.noPrazo++; e.diasAtraso += atraso; e.encargos += num(x.juros) + num(x.multa);
         g.set(nome, e);
       }

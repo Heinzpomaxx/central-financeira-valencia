@@ -282,3 +282,20 @@ describe("11. Tentativa de acesso não autorizado", () => {
     expect((await verificarCadeia(db)).ok).toBe(true);
   });
 });
+
+describe("Relatórios", () => {
+  it("conta paga depois do vencimento aparece como em atraso; vencidas mostram dias positivos", async () => {
+    const { montarRelatorio } = await import("@/lib/relatorios");
+    const c = await novaConta({ vencimento: somarDias(hoje, -10), valor: 377.77 });
+    const pg = await programarPagamento(db, ator("Juliana"), c.id, { data: hoje, banco: "Bradesco" });
+    const arq = gerarRetornoCnab240("237", [{ tipo: "A", codigo: pg.codigo, favorecido: "TESTE", valor: 377.77, data: hoje, ocorrencia: "00" }]);
+    await processarArquivoBancario(E, ator("Juliana"), "atraso.ret", Buffer.from(arq, "latin1"));
+    const r = await montarRelatorio("pagas", { empresaId: E, filiais: null }, { de: iso(hoje), ate: iso(hoje) });
+    const linha = r.linhas.find((l) => l.valor === 377.77)!;
+    expect(linha.prazo).toBe("Em atraso");
+    expect(Number(linha.atraso)).toBeGreaterThanOrEqual(8);
+    const v = await montarRelatorio("vencidas", { empresaId: E, filiais: null }, {});
+    expect(v.linhas.length).toBeGreaterThan(0);
+    expect(v.linhas.every((l) => Number(l.dias) > 0)).toBe(true);
+  });
+});

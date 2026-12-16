@@ -77,7 +77,7 @@ async function pdf(r: Relatorio, geradoPor: string): Promise<Buffer> {
   doc.on("data", (b: Buffer) => partes.push(b));
   const fim = new Promise<Buffer>((ok) => doc.on("end", () => ok(Buffer.concat(partes))));
   const largura = doc.page.width - 64;
-  const pesos = r.colunas.map((c) => (c.tipo === "texto" ? (["descricao", "antes", "depois", "fornecedor", "nome", "comentario"].includes(c.chave) ? 2.2 : 1.2) : 1));
+  const pesos = r.colunas.map((c) => (c.tipo === "texto" ? (["descricao", "antes", "depois", "fornecedor", "nome", "comentario"].includes(c.chave) ? 2.2 : 1.2) : c.tipo === "moeda" ? 1.4 : c.tipo === "data" || c.tipo === "datahora" ? 1.2 : 1));
   const somaPesos = pesos.reduce((a, b) => a + b, 0);
   const larguras = pesos.map((p) => (p / somaPesos) * largura);
   const alinhar = (c: Coluna) => (c.tipo === "moeda" || c.tipo === "numero" || c.tipo === "pct" ? "right" : "left");
@@ -87,10 +87,12 @@ async function pdf(r: Relatorio, geradoPor: string): Promise<Buffer> {
     doc.fillColor("#1A3272").font("Helvetica-Bold").fontSize(15).text(r.titulo, 32, 36);
     doc.fillColor("#475569").font("Helvetica").fontSize(8.5).text(`${r.subtitulo} · Transportadora Valência · gerado por ${geradoPor} em ${fmtDataHoraSP(new Date())}`, 32, 55);
     let x = 32; const y = 74;
-    doc.rect(32, y, largura, 16).fill("#1A3272");
-    doc.fillColor("#FFFFFF").font("Helvetica-Bold").fontSize(7.5);
-    r.colunas.forEach((c, i) => { doc.text(c.rotulo, x + 3, y + 4.5, { width: larguras[i] - 6, align: alinhar(c), lineBreak: false, ellipsis: true }); x += larguras[i]; });
-    return y + 18;
+    doc.font("Helvetica-Bold").fontSize(7.5);
+    const alt = Math.max(16, ...r.colunas.map((c, i) => doc.heightOfString(c.rotulo, { width: larguras[i] - 6 }) + 8));
+    doc.rect(32, y, largura, alt).fill("#1A3272");
+    doc.fillColor("#FFFFFF");
+    r.colunas.forEach((c, i) => { doc.text(c.rotulo, x + 3, y + 4, { width: larguras[i] - 6, align: alinhar(c) }); x += larguras[i]; });
+    return y + alt + 2;
   };
   let y = cabecalhoPagina();
   const linhaTabela = (l: Linha, negrito = false, zebra = false) => {
