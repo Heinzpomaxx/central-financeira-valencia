@@ -9,7 +9,7 @@ import { cnpjValido, cpfValido } from "@/lib/documentos";
 import { canonico } from "@/lib/auditoria";
 import { dia, iso } from "@/lib/datas";
 
-const curitiba = { uf: "PR", municipio: "Curitiba" };
+const londrina = { uf: "PR", municipio: "Londrina" };
 const guarulhos = { uf: "SP", municipio: "Guarulhos" };
 
 describe("feriados e vencimento efetivo", () => {
@@ -26,18 +26,19 @@ describe("feriados e vencimento efetivo", () => {
   it("conta que vence no Natal: antecipa, adia ou mantém conforme a regra da categoria", () => {
     const fer = feriadosNacionais(2026);
     const natal = dia("2026-12-25"); // sexta-feira
-    expect(ehDiaUtil(natal, curitiba, fer)).toBe(false);
-    expect(iso(vencimentoEfetivo(natal, "ANTECIPAR", curitiba, fer))).toBe("2026-12-24");
-    expect(iso(vencimentoEfetivo(natal, "POSTERGAR", curitiba, fer))).toBe("2026-12-28"); // pula sábado e domingo
-    expect(iso(vencimentoEfetivo(natal, "MANTER", curitiba, fer))).toBe("2026-12-25");
+    expect(ehDiaUtil(natal, londrina, fer)).toBe(false);
+    expect(iso(vencimentoEfetivo(natal, "ANTECIPAR", londrina, fer))).toBe("2026-12-24");
+    expect(iso(vencimentoEfetivo(natal, "POSTERGAR", londrina, fer))).toBe("2026-12-28"); // pula sábado e domingo
+    expect(iso(vencimentoEfetivo(natal, "MANTER", londrina, fer))).toBe("2026-12-25");
   });
 
   it("feriado municipal vale só para a filial daquela cidade", () => {
-    const fer: FeriadoInfo[] = [...feriadosNacionais(2026), { data: dia("2026-09-08"), nome: "Nossa Senhora da Luz dos Pinhais", abrangencia: "MUNICIPAL", uf: "PR", municipio: "Curitiba" }];
-    const d = dia("2026-09-08"); // terça-feira
-    expect(ehDiaUtil(d, curitiba, fer)).toBe(false);
+    const fer: FeriadoInfo[] = [...feriadosNacionais(2026), { data: dia("2026-12-10"), nome: "Aniversário de Londrina", abrangencia: "MUNICIPAL", uf: "PR", municipio: "Londrina" }];
+    const d = dia("2026-12-10"); // quinta-feira
+    expect(ehDiaUtil(d, londrina, fer)).toBe(false);
     expect(ehDiaUtil(d, guarulhos, fer)).toBe(true);
-    expect(iso(vencimentoEfetivo(d, "ANTECIPAR", curitiba, fer))).toBe("2026-09-04"); // 07/09 também é feriado
+    expect(iso(vencimentoEfetivo(d, "ANTECIPAR", londrina, fer))).toBe("2026-12-09");
+    expect(iso(vencimentoEfetivo(d, "POSTERGAR", londrina, fer))).toBe("2026-12-11");
   });
 
   it("fim de semana sem feriado", () => {
@@ -122,8 +123,8 @@ describe("planilha do SSW", () => {
   it("rejeita linhas inválidas sem derrubar as boas", () => {
     const r = interpretarLinhas([
       ["ID Lançamento", "Fornecedor", "CNPJ/CPF", "Valor", "Vencimento", "Filial", "Parcela"],
-      ["A1", "Fornecedor Bom", "11.222.333/0001-81", "1.000,00", "10/01/2027", "Curitiba", "2/6"],
-      ["A2", "Fornecedor Ruim", "123", "abc", "", "Curitiba", ""],
+      ["A1", "Fornecedor Bom", "11.222.333/0001-81", "1.000,00", "10/01/2027", "Maringá", "2/6"],
+      ["A2", "Fornecedor Ruim", "123", "abc", "", "Maringá", ""],
     ]);
     expect(r.validas).toHaveLength(1);
     expect(r.validas[0]).toMatchObject({ idSsw: "A1", valor: 1000, parcela: 2, totalParcelas: 6, documentoFornecedor: "11222333000181" });

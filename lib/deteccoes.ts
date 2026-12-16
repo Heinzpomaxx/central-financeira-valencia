@@ -1,4 +1,4 @@
-import type { DbLike } from "./db";
+import { comTrava, type DbLike } from "./db";
 import { diferencaDias, hojeSP, iso, competencia, somarDias, brl, fmtDia, dia } from "./datas";
 import { abrirAlerta, resolverAusentes } from "./dominio/alertas";
 import { criarConta, SITUACOES_ABERTAS, proximaParcela } from "./dominio/contas";
@@ -17,25 +17,31 @@ export async function verificarRecorrencias(db: DbLike, empresaId: string, agora
       const comp = competencia(ref);
       const ultimoDia = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth() + 1, 0)).getUTCDate();
       const venc = dia(`${comp}-${String(Math.min(r.diaVencimento, ultimoDia)).padStart(2, "0")}`);
-      const existe = await db.conta.findFirst({
-        where: {
-          empresaId, situacao: { not: "CANCELADA" },
-          OR: [
-            { recorrenciaId: r.id, competencia: comp },
-            { fornecedorId: r.fornecedorId, categoriaId: r.categoriaId, filialId: r.filialId, vencimento: { gte: somarDias(venc, -10), lte: somarDias(venc, 10) } },
-          ],
-        },
-      });
-      if (existe) {
-        if (!existe.recorrenciaId) await db.conta.update({ where: { id: existe.id }, data: { recorrenciaId: r.id } });
-        continue;
-      }
-      if (r.gerarAutomatico) {
-        await criarConta(db, SISTEMA, {
+      // Trava por recorrência e competência: duas execuções ao mesmo tempo não geram a mesma conta duas vezes.
+      const situacao = await comTrava(db, `rec:${r.id}:${comp}`, async (tx) => {
+        const existe = await tx.conta.findFirst({
+          where: {
+            empresaId, situacao: { not: "CANCELADA" },
+            OR: [
+              { recorrenciaId: r.id, competencia: comp },
+              { fornecedorId: r.fornecedorId, categoriaId: r.categoriaId, filialId: r.filialId, vencimento: { gte: somarDias(venc, -10), lte: somarDias(venc, 10) } },
+            ],
+          },
+        });
+        if (existe) {
+          if (!existe.recorrenciaId) await tx.conta.update({ where: { id: existe.id }, data: { recorrenciaId: r.id } });
+          return "existe" as const;
+        }
+        if (!r.gerarAutomatico) return "faltando" as const;
+        await criarConta(tx, SISTEMA, {
           empresaId, filialId: r.filialId, fornecedorId: r.fornecedorId, categoriaId: r.categoriaId,
           descricao: `${r.descricao} ${comp}`, valor: Number(r.valorEsperado), vencimento: venc,
           origem: "RECORRENCIA", recorrenciaId: r.id, competencia: comp,
         }, { ignorarDuplicidade: true });
+        return "gerada" as const;
+      });
+      if (situacao === "existe") continue;
+      if (situacao === "gerada") {
         geradas++;
       } else if (deslocamento === 0 && hoje.getUTCDate() > r.diaLimiteLancamento) {
         const chave = `rec:${r.id}:${comp}`;

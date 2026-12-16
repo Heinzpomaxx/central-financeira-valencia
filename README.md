@@ -79,7 +79,7 @@ Requisitos: um servidor Linux com Docker e Docker Compose, um domínio e um prox
      -e INIT_ADMIN_NOME="Seu Nome" -e INIT_ADMIN_EMAIL="voce@empresa.com.br" -e INIT_ADMIN_SENHA="UmaSenhaForte2026" \
      app npm run setup
    ```
-   Isso cria as 5 filiais, categorias, alçadas padrão (R$ 1 mil analista, R$ 20 mil gestor, R$ 100 mil diretoria) e os
+   Isso cria as filiais Guarulhos, Londrina e Maringá, categorias, alçadas padrão (R$ 1 mil analista, R$ 20 mil gestor, R$ 100 mil diretoria) e os
    feriados nacionais. No primeiro login o sistema exige ativar o 2FA.
 4. Configure o proxy HTTPS apontando para `127.0.0.1:3000`. Exemplo com Caddy:
    ```
@@ -89,7 +89,8 @@ Requisitos: um servidor Linux com Docker e Docker Compose, um domínio e um prox
    ```
 5. Primeiros passos na central (como administrador):
    - *Configurações › Usuários*: cadastre as pessoas e os perfis por filial.
-   - *Cadastros › Filiais*: defina responsável e substituto padrão de cada filial.
+   - *Cadastros › Filiais*: defina responsável e substituto padrão de cada filial. Uma unidade nova (outra cidade)
+     entra em *Nova filial*, com UF e município, e passa a valer para feriados, permissões, avisos e relatórios.
    - *Cadastros › Feriados*: confira os feriados estaduais e municipais de cada cidade.
    - *Cadastros › Contas recorrentes*: aluguel, energia, água, telefone, folha, tributos.
    - *Integração SSW*: baixe a planilha-modelo e faça a primeira importação.
@@ -127,7 +128,7 @@ Usuários de demonstração (senha de todos: `Demo@Valencia2026`):
 | juliana.analista@valencia.exemplo | Analista | cobre as férias do Rafael |
 | rafael.analista@valencia.exemplo | Analista | de férias |
 | marcos.assistente@valencia.exemplo | Assistente | só Guarulhos |
-| paula.assistente@valencia.invalid | Assistente | só Ponta Grossa; e-mail falha de propósito |
+| paula.assistente@valencia.invalid | Assistente | só Maringá; e-mail falha de propósito |
 | roberto.consulta@valencia.exemplo | Consulta | só Londrina |
 | silvia.auditoria@valencia.exemplo | Auditor | |
 

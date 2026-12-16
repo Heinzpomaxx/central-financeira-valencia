@@ -11,7 +11,7 @@ export function TelaLogin({ titulo, subtitulo, children }: { titulo: string; sub
           <h1 className="text-5xl font-bold leading-tight">Nenhuma conta esquecida. Nenhum pagamento em dobro.</h1>
           <p className="mt-4 text-marinho-100">Contas a pagar, aprovações, alertas e conciliação bancária das filiais em um só lugar, vigiados 24 horas por dia.</p>
         </div>
-        <p className="relative text-xs text-marinho-200">Transportadora Valência · Guarulhos · Londrina · Maringá · Curitiba · Ponta Grossa</p>
+        <p className="relative text-xs text-marinho-200">Transportadora Valência · Guarulhos · Londrina · Maringá</p>
       </div>
       <div className="flex items-center justify-center p-6">
         <div className="w-full max-w-sm">

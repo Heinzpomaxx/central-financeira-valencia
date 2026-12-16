@@ -47,7 +47,6 @@ export async function semear(agora = new Date()) {
 
   const filiaisDef = [
     ["Guarulhos", "SP", "Guarulhos"], ["Londrina", "PR", "Londrina"], ["Maringá", "PR", "Maringá"],
-    ["Curitiba", "PR", "Curitiba"], ["Ponta Grossa", "PR", "Ponta Grossa"],
   ] as const;
   const F: Record<string, string> = {};
   for (const [nome, uf, municipio] of filiaisDef) F[nome] = (await db.filial.create({ data: { empresaId: E, nome, uf, municipio } })).id;
@@ -60,10 +59,8 @@ export async function semear(agora = new Date()) {
       [`${a}-07-09`, "Revolução Constitucionalista", "ESTADUAL", "SP", null, true],
       [`${a}-12-19`, "Emancipação Política do Paraná", "ESTADUAL", "PR", null, false],
       [`${a}-12-08`, "Aniversário de Guarulhos", "MUNICIPAL", "SP", "Guarulhos", false],
-      [`${a}-09-08`, "Nossa Senhora da Luz dos Pinhais", "MUNICIPAL", "PR", "Curitiba", false],
       [`${a}-12-10`, "Aniversário de Londrina", "MUNICIPAL", "PR", "Londrina", false],
       [`${a}-05-10`, "Aniversário de Maringá", "MUNICIPAL", "PR", "Maringá", false],
-      [`${a}-09-15`, "Aniversário de Ponta Grossa", "MUNICIPAL", "PR", "Ponta Grossa", false],
     ];
     for (const [d, nome, abr, uf, mun, conf] of locais) await db.feriado.create({ data: { data: dia(d), nome, abrangencia: abr, uf, municipio: mun, conferido: conf } });
   }
@@ -77,7 +74,7 @@ export async function semear(agora = new Date()) {
     ["Rafael Costa", "rafael.analista@valencia.exemplo", "ANALISTA", null],
     ["Juliana Prado", "juliana.analista@valencia.exemplo", "ANALISTA", null],
     ["Marcos Oliveira", "marcos.assistente@valencia.exemplo", "ASSISTENTE", "Guarulhos"],
-    ["Paula Ribeiro", "paula.assistente@valencia.invalid", "ASSISTENTE", "Ponta Grossa"],
+    ["Paula Ribeiro", "paula.assistente@valencia.invalid", "ASSISTENTE", "Maringá"],
     ["Roberto Alves", "roberto.consulta@valencia.exemplo", "CONSULTA", "Londrina"],
     ["Sílvia Martins", "silvia.auditoria@valencia.exemplo", "AUDITOR", null],
   ] as const;
@@ -147,20 +144,19 @@ export async function semear(agora = new Date()) {
   ] });
 
   const respPorFilial: Record<string, [string, string]> = {
-    Guarulhos: [U.Marcos, U.Juliana], Londrina: [U.Rafael, U.Juliana], "Maringá": [U.Juliana, U.Rafael],
-    Curitiba: [U.Juliana, U.Fernanda], "Ponta Grossa": [U.Paula, U.Rafael],
+    Guarulhos: [U.Marcos, U.Juliana], Londrina: [U.Rafael, U.Juliana], "Maringá": [U.Paula, U.Rafael],
   };
   const filiaisNomes = Object.keys(F);
-  // Responsáveis padrão por filial (Ponta Grossa fica sem padrão de propósito, para demonstrar o alerta)
+  // Responsáveis padrão por filial
   for (const [fn, [r, s]] of Object.entries(respPorFilial)) {
-    if (fn !== "Ponta Grossa") await db.filial.update({ where: { id: F[fn] }, data: { responsavelPadraoId: r, substitutoPadraoId: s } });
+    await db.filial.update({ where: { id: F[fn] }, data: { responsavelPadraoId: r, substitutoPadraoId: s } });
   }
 
   // ── Histórico pago (6 meses) para gráficos, médias e detecção de recorrências ──
   for (let m = 6; m >= 1; m--) {
     const ref = proximaParcela(dia(`${iso(hoje).slice(0, 7)}-01`), -m);
     for (const [j, [nome, cat, cc, base]] of fornDef.entries()) {
-      const filial = cat === "Energia elétrica" || cat === "Aluguel" || cat === "Combustível" || cat === "Água e esgoto" ? filiaisNomes : [filiaisNomes[j % 5]];
+      const filial = cat === "Energia elétrica" || cat === "Aluguel" || cat === "Combustível" || cat === "Água e esgoto" ? filiaisNomes : [filiaisNomes[j % filiaisNomes.length]];
       for (const fn of filial) {
         const diaV = 5 + ((j * 3) % 22);
         const venc = dia(`${competencia(ref)}-${String(diaV).padStart(2, "0")}`);
@@ -184,7 +180,7 @@ export async function semear(agora = new Date()) {
   }
 
   // ── Recorrências cadastradas ──
-  await db.recorrencia.create({ data: { empresaId: E, descricao: "Aluguel galpão Curitiba", fornecedorId: FO["Imobiliária Centro-Sul (fictício)"], categoriaId: C["Aluguel"], filialId: F["Curitiba"], diaVencimento: 10, diaLimiteLancamento: 1, valorEsperado: 4800, gerarAutomatico: true } });
+  await db.recorrencia.create({ data: { empresaId: E, descricao: "Aluguel galpão Londrina", fornecedorId: FO["Imobiliária Centro-Sul (fictício)"], categoriaId: C["Aluguel"], filialId: F["Londrina"], diaVencimento: 10, diaLimiteLancamento: 1, valorEsperado: 4800, gerarAutomatico: true } });
   // Energia de Maringá: vigiada (variável). Não será lançada no mês atual → alerta de recorrente faltante.
   await db.recorrencia.create({ data: { empresaId: E, descricao: "Energia elétrica Maringá", fornecedorId: FO["Distribuidora de Energia Sul (fictício)"], categoriaId: C["Energia elétrica"], filialId: F["Maringá"], diaVencimento: 20, diaLimiteLancamento: Math.min(5, Math.max(1, hoje.getUTCDate() - 1)), valorEsperado: 1300, gerarAutomatico: false } });
 
@@ -192,7 +188,7 @@ export async function semear(agora = new Date()) {
   const abertos: { forn: string; cat: string; cc: string; filial: string; valor: number; d: number; desc: string; prioridade?: "ALTA"; crit?: "CRITICA"; semResp?: boolean; doc?: string }[] = [];
   for (const [j, [nome, cat, cc, base]] of fornDef.entries()) {
     if (cat === "Energia elétrica") continue; // energia será tratada à parte
-    const fn = filiaisNomes[j % 5];
+    const fn = filiaisNomes[j % filiaisNomes.length];
     abertos.push({ forn: nome, cat, cc, filial: fn, valor: Math.round(Number(base) * (0.9 + rnd() * 0.2) * 100) / 100, d: -2 + ((j * 5) % 33), desc: `${cat} ${competencia(hoje)}` });
   }
   // Energia das outras filiais (Maringá fica faltando de propósito)
@@ -200,8 +196,8 @@ export async function semear(agora = new Date()) {
     abertos.push({ forn: "Distribuidora de Energia Sul (fictício)", cat: "Energia elétrica", cc: "OPER", filial: fn, valor: 1250 + rnd() * 300, d: 6, desc: `Energia elétrica ${fn} ${competencia(hoje)}` });
   }
   abertos.push({ forn: "Oficina Mecânica Estrada Real (fictício)", cat: "Manutenção de veículos", cc: "FROTA", filial: "Londrina", valor: 19870, d: 4, desc: "Retífica de motor — caminhão ABC-1D23 (valor fora do padrão)" });
-  abertos.push({ forn: "Pneus Paraná Comércio (fictício)", cat: "Pneus", cc: "FROTA", filial: "Ponta Grossa", valor: 3120, d: 1, desc: "Pneus carreta — sem responsável definido", semResp: true });
-  abertos.push({ forn: "Receita Federal — DARF (fictício)", cat: "Tributos federais", cc: "ADM", filial: "Curitiba", valor: 7340.55, d: -5, desc: "DARF IRRF — vencida sem pagamento", prioridade: "ALTA", crit: "CRITICA" });
+  abertos.push({ forn: "Pneus Paraná Comércio (fictício)", cat: "Pneus", cc: "FROTA", filial: "Maringá", valor: 3120, d: 1, desc: "Pneus carreta — sem responsável definido", semResp: true });
+  abertos.push({ forn: "Receita Federal — DARF (fictício)", cat: "Tributos federais", cc: "ADM", filial: "Londrina", valor: 7340.55, d: -5, desc: "DARF IRRF — vencida sem pagamento", prioridade: "ALTA", crit: "CRITICA" });
   abertos.push({ forn: "Telecom Conecta (fictício)", cat: "Telefonia e internet", cc: "ADM", filial: "Guarulhos", valor: 1890, d: 0, desc: "Internet dedicada Guarulhos — vence hoje" });
 
   const criadas: { id: string; d: number; valor: number }[] = [];
@@ -222,12 +218,12 @@ export async function semear(agora = new Date()) {
   const proxFeriado = await db.feriado.findFirst({ where: { abrangencia: "NACIONAL", data: { gt: somarDias(hoje, 2) } }, orderBy: { data: "asc" } });
   if (proxFeriado) {
     await criarConta(db, { id: U.Marcos, nome: "Marcos Oliveira", empresaId: E }, {
-      empresaId: E, filialId: F["Curitiba"], fornecedorId: FO["Caixa — FGTS (fictício)"], categoriaId: C["FGTS e INSS"], centroCustoId: CC["ADM"],
+      empresaId: E, filialId: F["Londrina"], fornecedorId: FO["Caixa — FGTS (fictício)"], categoriaId: C["FGTS e INSS"], centroCustoId: CC["ADM"],
       descricao: `FGTS — vence em feriado (${proxFeriado.nome})`, numeroDocumento: `FGTS-${iso(proxFeriado.data)}`, valor: 20480.1,
       vencimento: proxFeriado.data, responsavelId: U.Juliana, substitutoId: U.Fernanda,
     }, { ignorarDuplicidade: true });
     await criarConta(db, { id: U.Marcos, nome: "Marcos Oliveira", empresaId: E }, {
-      empresaId: E, filialId: F["Curitiba"], fornecedorId: FO["Seguradora Horizonte (fictício)"], categoriaId: C["Seguros"], centroCustoId: CC["FROTA"],
+      empresaId: E, filialId: F["Guarulhos"], fornecedorId: FO["Seguradora Horizonte (fictício)"], categoriaId: C["Seguros"], centroCustoId: CC["FROTA"],
       descricao: `Seguro frota — boleto vence em feriado (${proxFeriado.nome})`, numeroDocumento: `SEG-${iso(proxFeriado.data)}`, valor: 9650,
       vencimento: proxFeriado.data, responsavelId: U.Juliana, substitutoId: U.Fernanda,
     }, { ignorarDuplicidade: true });

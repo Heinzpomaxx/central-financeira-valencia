@@ -12,7 +12,7 @@ import { garantirFeriados } from "../lib/deteccoes";
 import { auditar } from "../lib/auditoria";
 import { cnpjValido } from "../lib/documentos";
 
-const FILIAIS = [["Guarulhos", "SP", "Guarulhos"], ["Londrina", "PR", "Londrina"], ["Maringá", "PR", "Maringá"], ["Curitiba", "PR", "Curitiba"], ["Ponta Grossa", "PR", "Ponta Grossa"]] as const;
+const FILIAIS = [["Guarulhos", "SP", "Guarulhos"], ["Londrina", "PR", "Londrina"], ["Maringá", "PR", "Maringá"]] as const;
 const CATEGORIAS: [string, string, "FIXA" | "VARIAVEL", "ANTECIPAR" | "POSTERGAR" | "MANTER"][] = [
   ["Tributos federais", "Tributos e impostos", "VARIAVEL", "ANTECIPAR"], ["ICMS", "Tributos e impostos", "VARIAVEL", "ANTECIPAR"],
   ["Folha de pagamento", "Pessoal", "FIXA", "ANTECIPAR"], ["FGTS e INSS", "Pessoal", "VARIAVEL", "ANTECIPAR"],

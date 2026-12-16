@@ -18,7 +18,17 @@ export type NomeRotina = keyof typeof ROTINAS;
 const rotinasVigiadas = () => (Object.keys(ROTINAS) as NomeRotina[]).filter((r) => r !== "backup" || process.env.BACKUP_MONITORAR === "true");
 
 /** Executa uma rotina registrando início, fim e resultado. Erros são gravados, nunca engolidos. */
+const emCurso = new Map<NomeRotina, Promise<unknown>>();
+
+/** Registra a execução. A mesma rotina não roda duas vezes ao mesmo tempo no mesmo processo: quem chega depois espera a que está em curso. */
 export async function executar<T>(rotina: NomeRotina, fn: () => Promise<T>): Promise<T> {
+  while (emCurso.has(rotina)) await emCurso.get(rotina)!.catch(() => undefined);
+  const p = executarRegistrando(rotina, fn);
+  emCurso.set(rotina, p);
+  try { return await p; } finally { if (emCurso.get(rotina) === p) emCurso.delete(rotina); }
+}
+
+async function executarRegistrando<T>(rotina: NomeRotina, fn: () => Promise<T>): Promise<T> {
   const ex = await db.execucaoRotina.create({ data: { rotina } });
   try {
     const r = await fn();

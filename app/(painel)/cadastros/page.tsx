@@ -241,7 +241,7 @@ async function Recorrencias({ emp, edita }: { emp: string; edita: boolean }) {
             </tr>);
         })}</tbody></table></div> : <Vazio>Nenhuma conta recorrente cadastrada.</Vazio>}</Card>
       {edita && <Card titulo="Nova conta recorrente"><form action={A.salvarRecorrencia} className="grid gap-3 md:grid-cols-3">
-        <label className="md:col-span-3"><span className="rotulo">Descrição</span><input name="descricao" required className="campo" placeholder="Ex.: Energia elétrica Curitiba" /></label>
+        <label className="md:col-span-3"><span className="rotulo">Descrição</span><input name="descricao" required className="campo" placeholder="Ex.: Energia elétrica Maringá" /></label>
         <label><span className="rotulo">Fornecedor</span><select name="fornecedorId" required className="campo">{fornecedores.map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}</select></label>
         <label><span className="rotulo">Categoria</span><select name="categoriaId" required className="campo">{categorias.map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}</select></label>
         <label><span className="rotulo">Filial</span><select name="filialId" required className="campo">{filiais.map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}</select></label>

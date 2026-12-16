@@ -96,15 +96,23 @@ describe("3. Conta recorrente que não foi cadastrada", () => {
   it("alerta quando a conta do mês não aparece até o dia limite e fecha o alerta quando ela é lançada", async () => {
     const meio = new Date(`${iso(hoje).slice(0, 7)}-15T15:00:00Z`);
     const comp = competencia(hojeSP(meio));
-    const rec = await db.recorrencia.create({ data: { empresaId: E, descricao: "Energia elétrica (teste)", fornecedorId: FORN, categoriaId: CAT["Energia elétrica"], filialId: F.Curitiba, diaVencimento: 28, diaLimiteLancamento: 5, valorEsperado: 3100 } });
+    const rec = await db.recorrencia.create({ data: { empresaId: E, descricao: "Energia elétrica (teste)", fornecedorId: FORN, categoriaId: CAT["Energia elétrica"], filialId: F.Londrina, diaVencimento: 28, diaLimiteLancamento: 5, valorEsperado: 3100 } });
     await verificarRecorrencias(db, E, meio);
     const alerta = await db.alerta.findUnique({ where: { chave: `rec:${rec.id}:${comp}` } });
     expect(alerta?.tipo).toBe("RECORRENTE_FALTANTE");
     expect(alerta?.resolvidoEm).toBeNull();
 
-    await novaConta({ vencimento: dia(`${comp}-28`), filial: "Curitiba", categoria: "Energia elétrica", valor: 3090.12 });
+    await novaConta({ vencimento: dia(`${comp}-28`), filial: "Londrina", categoria: "Energia elétrica", valor: 3090.12 });
     await verificarRecorrencias(db, E, meio);
     expect((await db.alerta.findUniqueOrThrow({ where: { chave: `rec:${rec.id}:${comp}` } })).resolvidoEm).not.toBeNull();
+  });
+  it("duas verificações ao mesmo tempo geram a conta recorrente fixa uma vez só", async () => {
+    const rec = await db.recorrencia.create({ data: { empresaId: E, descricao: "Aluguel (teste concorrência)", fornecedorId: FORN, categoriaId: CAT["Aluguel"], filialId: F["Maringá"], diaVencimento: 12, diaLimiteLancamento: 1, valorEsperado: 4100, gerarAutomatico: true } });
+    await Promise.all([verificarRecorrencias(db, E, agora), verificarRecorrencias(db, E, agora), verificarRecorrencias(db, E, agora)]);
+    const geradas = await db.conta.groupBy({ by: ["competencia"], where: { recorrenciaId: rec.id }, _count: true });
+    expect(geradas.length).toBe(2); // mês atual e o seguinte
+    expect(geradas.every((g) => g._count === 1)).toBe(true);
+    await db.recorrencia.update({ where: { id: rec.id }, data: { ativa: false } });
   });
 });
 
@@ -198,7 +206,7 @@ describe("7. Responsável de férias", () => {
 
 describe("8. Notificação que não foi entregue", () => {
   it("tenta 3 vezes, abre alerta crítico e avisa os gestores; o aviso continua no sistema", async () => {
-    const c = await novaConta({ vencimento: somarDias(hoje, 3), filial: "Ponta Grossa", responsavel: "Paula" });
+    const c = await novaConta({ vencimento: somarDias(hoje, 3), filial: "Maringá", responsavel: "Paula" });
     await gerarLembretes(db, E, agora);
     const email = (await notifs(c.id, "EMAIL"))[0];
     for (const min of [0, 6, 20]) await entregarPendentes(db, E, new Date(agora.getTime() + min * 60_000), transporteSimulado);
@@ -216,12 +224,12 @@ describe("9. Conta que vence em feriado", () => {
   it("ajusta o 'pagar até' conforme a regra da categoria e o feriado local da filial", async () => {
     const ano = hoje.getUTCFullYear() + 1;
     const natal = dia(`${ano}-12-25`);
-    const tributo = await novaConta({ vencimento: natal, categoria: "Tributos federais", filial: "Curitiba" });
-    const pneu = await novaConta({ vencimento: natal, categoria: "Pneus", filial: "Curitiba" });
+    const tributo = await novaConta({ vencimento: natal, categoria: "Tributos federais", filial: "Maringá" });
+    const pneu = await novaConta({ vencimento: natal, categoria: "Pneus", filial: "Maringá" });
     const fer = await carregarFeriados(db, somarDias(natal, -10), somarDias(natal, 10));
     expect(tributo.vencimentoEfetivo < natal).toBe(true);
     expect(pneu.vencimentoEfetivo > natal).toBe(true);
-    for (const c of [tributo, pneu]) expect(ehDiaUtil(c.vencimentoEfetivo, { uf: "PR", municipio: "Curitiba" }, fer)).toBe(true);
+    for (const c of [tributo, pneu]) expect(ehDiaUtil(c.vencimentoEfetivo, { uf: "PR", municipio: "Maringá" }, fer)).toBe(true);
 
     // Aniversário de Londrina (municipal): muda o prazo em Londrina, não em Guarulhos
     const aniv = dia(`${ano}-12-10`);

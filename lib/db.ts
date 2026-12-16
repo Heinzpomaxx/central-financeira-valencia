@@ -13,3 +13,16 @@ if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = db;
 
 export type Tx = Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0];
 export type DbLike = PrismaClient | Tx;
+
+/**
+ * Executa `fn` com uma trava exclusiva no banco para `chave` (vale entre processos).
+ * Se `db` já é uma transação, usa a transação em curso; se não, abre uma.
+ */
+export async function comTrava<T>(db: DbLike, chave: string, fn: (tx: DbLike) => Promise<T>): Promise<T> {
+  const rodar = async (tx: DbLike) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${chave}))`;
+    return fn(tx);
+  };
+  if (typeof (db as { $connect?: unknown }).$connect === "function") return (db as PrismaClient).$transaction((tx) => rodar(tx));
+  return rodar(db);
+}
