@@ -1,0 +1,284 @@
+/**
+ * Os 11 cenários obrigatórios da especificação (seção 17), contra um banco real de teste
+ * semeado com dados FICTÍCIOS. Cada cenário cria as próprias contas para não depender da ordem.
+ */
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { db } from "@/lib/db";
+import { semear } from "@/prisma/seed";
+import { hojeSP, somarDias, diferencaDias, dia, iso, competencia } from "@/lib/datas";
+import { criarConta, DuplicidadeSuspeita, programarPagamento, marcarEnviadoAoBanco, registrarExcecao, decidirAprovacao, confirmarPagamentoManual } from "@/lib/dominio/contas";
+import { gerarLembretes, entregarPendentes } from "@/lib/notificacoes/motor";
+import { transporteSimulado } from "@/lib/notificacoes/email";
+import { verificarRecorrencias } from "@/lib/deteccoes";
+import { sincronizarSimulador, importarLinhas, interpretarLinhas } from "@/lib/integracoes/ssw";
+import { processarArquivoBancario, gerarRetornoCnab240 } from "@/lib/integracoes/bancos";
+import { executar, vigiarRotinas } from "@/lib/rotinas";
+import { registrarAcessoNegado } from "@/lib/auth/sessao";
+import { verificarCadeia, type Ator } from "@/lib/auditoria";
+import { ehDiaUtil, carregarFeriados } from "@/lib/feriados";
+
+let E = "";
+let U: Record<string, string> = {};
+let F: Record<string, string> = {};
+let FORN = "";
+const CAT: Record<string, string> = {};
+const agora = new Date();
+const hoje = hojeSP(agora);
+const DIA_MS = 86_400_000;
+let seq = 0;
+
+const ator = (nome: keyof typeof U | string): Ator & { id: string } => ({ id: U[nome], nome, empresaId: E });
+
+async function novaConta(p: { vencimento: Date; valor?: number; filial?: string; categoria?: string; responsavel?: string | null; substituto?: string | null; doc?: string; criador?: string }) {
+  seq++;
+  return criarConta(db, ator(p.criador ?? "Marcos"), {
+    empresaId: E, filialId: F[p.filial ?? "Guarulhos"], fornecedorId: FORN, categoriaId: CAT[p.categoria ?? "Pedágio"],
+    descricao: `Conta de teste ${seq}`, numeroDocumento: p.doc ?? `TESTE-${seq}`, valor: p.valor ?? 500 + seq * 7.31, vencimento: p.vencimento,
+    responsavelId: p.responsavel === null ? null : U[p.responsavel ?? "Juliana"], substitutoId: p.substituto === undefined ? null : p.substituto && U[p.substituto],
+  });
+}
+const notifs = (contaId: string, canal: "SISTEMA" | "EMAIL" = "SISTEMA") => db.notificacao.findMany({ where: { contaId, canal } });
+const marcoDe = (chave: string) => chave.split(":")[1];
+
+beforeAll(async () => {
+  const r = await semear(agora);
+  E = r.empresaId; U = r.usuarios; F = r.filiais;
+  for (const c of await db.categoria.findMany({ where: { empresaId: E } })) CAT[c.nome] = c.id;
+  FORN = (await db.fornecedor.create({ data: { empresaId: E, nome: "Fornecedor de Teste (fictício)", documento: "11222333000181" } })).id;
+});
+afterAll(async () => { await db.$disconnect(); });
+
+describe("1. Conta próxima do vencimento", () => {
+  it("avisa o responsável no marco certo, sem duplicar, e ler o aviso não resolve a conta", async () => {
+    const c = await novaConta({ vencimento: somarDias(hoje, 3) });
+    const d = diferencaDias(c.vencimentoEfetivo, hoje);
+    const esperado = [0, 1, 3, 7, 15, 30].find((m) => m >= d);
+    await gerarLembretes(db, E, agora);
+    await gerarLembretes(db, E, agora); // rodar de novo não duplica
+    const n = await notifs(c.id);
+    expect(n).toHaveLength(1);
+    expect(n[0].usuarioId).toBe(U.Juliana);
+    expect(marcoDe(n[0].chave)).toBe(`D-${esperado}`);
+    expect(await db.notificacao.count({ where: { contaId: c.id, canal: "EMAIL" } })).toBe(1);
+
+    // A pessoa lê e dá ciência: a conta continua aberta e os avisos continuam.
+    await db.notificacao.update({ where: { id: n[0].id }, data: { lidaEm: new Date(), cienciaEm: new Date() } });
+    const noVencimento = new Date(agora.getTime() + d * DIA_MS);
+    await gerarLembretes(db, E, noVencimento);
+    expect((await db.conta.findUniqueOrThrow({ where: { id: c.id } })).situacao).not.toBe("PAGA");
+    expect((await notifs(c.id)).map((x) => marcoDe(x.chave))).toContain("D-0");
+  });
+});
+
+describe("2. Conta vencida sem pagamento", () => {
+  it("avisa todo dia, escala para gestor e diretoria; só exceção formal cala os alertas", async () => {
+    const semExcecao = await novaConta({ vencimento: somarDias(hoje, -6) });
+    const comExcecao = await novaConta({ vencimento: somarDias(hoje, -6) });
+    expect(diferencaDias(semExcecao.vencimentoEfetivo, hoje)).toBeLessThanOrEqual(-3);
+    await gerarLembretes(db, E, agora);
+    const n = await notifs(semExcecao.id);
+    const quem = (marco: string) => n.filter((x) => marcoDe(x.chave) === marco).map((x) => x.usuarioId);
+    expect(quem(`ATRASO-${iso(hoje)}`)).toEqual([U.Juliana]);
+    expect(quem("ESCALONAMENTO-SUPERVISOR")).toContain(U.Fernanda);
+    expect(quem("ESCALONAMENTO-DIRETORIA")).toContain(U.Carlos);
+
+    await expect(registrarExcecao(db, ator("Fernanda"), comExcecao.id, "curto")).rejects.toThrow(/motivo/);
+    await registrarExcecao(db, ator("Fernanda"), comExcecao.id, "Cobrança em negociação judicial, autorizado pela diretoria");
+    const amanha = new Date(agora.getTime() + DIA_MS);
+    await gerarLembretes(db, E, amanha);
+    const marcoAmanha = `ATRASO-${iso(hojeSP(amanha))}`;
+    expect((await notifs(semExcecao.id)).some((x) => marcoDe(x.chave) === marcoAmanha)).toBe(true);
+    expect((await notifs(comExcecao.id)).some((x) => marcoDe(x.chave) === marcoAmanha)).toBe(false);
+  });
+});
+
+describe("3. Conta recorrente que não foi cadastrada", () => {
+  it("alerta quando a conta do mês não aparece até o dia limite e fecha o alerta quando ela é lançada", async () => {
+    const meio = new Date(`${iso(hoje).slice(0, 7)}-15T15:00:00Z`);
+    const comp = competencia(hojeSP(meio));
+    const rec = await db.recorrencia.create({ data: { empresaId: E, descricao: "Energia elétrica (teste)", fornecedorId: FORN, categoriaId: CAT["Energia elétrica"], filialId: F.Curitiba, diaVencimento: 28, diaLimiteLancamento: 5, valorEsperado: 3100 } });
+    await verificarRecorrencias(db, E, meio);
+    const alerta = await db.alerta.findUnique({ where: { chave: `rec:${rec.id}:${comp}` } });
+    expect(alerta?.tipo).toBe("RECORRENTE_FALTANTE");
+    expect(alerta?.resolvidoEm).toBeNull();
+
+    await novaConta({ vencimento: dia(`${comp}-28`), filial: "Curitiba", categoria: "Energia elétrica", valor: 3090.12 });
+    await verificarRecorrencias(db, E, meio);
+    expect((await db.alerta.findUniqueOrThrow({ where: { chave: `rec:${rec.id}:${comp}` } })).resolvidoEm).not.toBeNull();
+  });
+});
+
+describe("4. Falha de comunicação com o SSW", () => {
+  it("abre alerta crítico com a última sincronização boa, não perde dados e a importação manual continua funcionando", async () => {
+    const antes = await db.conta.count({ where: { empresaId: E } });
+    await db.simuladorSsw.update({ where: { id: "singleton" }, data: { forcarFalha: true } });
+    const r = await sincronizarSimulador(E, agora);
+    expect(r).toMatchObject({ executado: true, sucesso: false });
+    const alerta = await db.alerta.findFirstOrThrow({ where: { empresaId: E, tipo: "SSW_FALHA", resolvidoEm: null } });
+    expect(alerta.gravidade).toBe("CRITICA");
+    expect(alerta.detalhe).toMatch(/Última sincronização bem-sucedida/);
+    expect(await db.conta.count({ where: { empresaId: E } })).toBe(antes);
+
+    // Alternativa manual: planilha
+    const manual = await importarLinhas(E, ator("Juliana"), "SSW_PLANILHA", "manual.xlsx", interpretarLinhas([
+      ["ID Lançamento", "Fornecedor", "CNPJ/CPF", "Valor", "Vencimento", "Filial"],
+      ["MANUAL-1", "Fornecedor Planilha (fictício)", "11444777000161", "2.345,67", iso(somarDias(hoje, 20)), "Londrina"],
+    ]));
+    expect(manual).toMatchObject({ sucesso: true, novas: 1 });
+    expect(await db.alerta.count({ where: { empresaId: E, tipo: "SSW_FALHA", resolvidoEm: null } })).toBe(0);
+    await db.simuladorSsw.update({ where: { id: "singleton" }, data: { forcarFalha: false } });
+  });
+});
+
+describe("5. Tentativa de lançamento duplicado", () => {
+  it("bloqueia o mesmo documento do mesmo fornecedor, exige justificativa e registra alerta", async () => {
+    const venc = somarDias(hoje, 25);
+    await novaConta({ vencimento: venc, doc: "NF-DUP-777", valor: 1234.5 });
+    await expect(novaConta({ vencimento: venc, doc: "NF-DUP-777", valor: 1234.5 })).rejects.toBeInstanceOf(DuplicidadeSuspeita);
+    const c = await criarConta(db, ator("Marcos"), { empresaId: E, filialId: F.Guarulhos, fornecedorId: FORN, categoriaId: CAT.Pedágio, descricao: "Segunda via legítima", numeroDocumento: "NF-DUP-777", valor: 1234.5, vencimento: venc }, { justificativaDuplicidade: "Segunda parcela com o mesmo número de nota, conferido com o fornecedor" });
+    expect(await db.alerta.count({ where: { contaId: c.id, tipo: "DUPLICIDADE" } })).toBe(1);
+  });
+  it("reimportar a mesma planilha do SSW não duplica contas", async () => {
+    const planilha = [["ID Lançamento", "Fornecedor", "CNPJ/CPF", "Valor", "Vencimento", "Filial"], ["REIMP-1", "Fornecedor Reimport (fictício)", "11444777000161", "900,00", iso(somarDias(hoje, 40)), "Maringá"]];
+    const a = await importarLinhas(E, ator("Juliana"), "SSW_PLANILHA", "a.xlsx", interpretarLinhas(planilha));
+    const b = await importarLinhas(E, ator("Juliana"), "SSW_PLANILHA", "a.xlsx", interpretarLinhas(planilha));
+    expect(a).toMatchObject({ novas: 1 });
+    expect(b).toMatchObject({ novas: 0, inalteradas: 1 });
+    expect(await db.conta.count({ where: { empresaId: E, idSsw: "REIMP-1" } })).toBe(1);
+  });
+});
+
+describe("6. Pagamento agendado rejeitado pelo banco", () => {
+  it("rejeitado volta para aprovada com alerta crítico; agendado não é pago; efetivado vira pago com evidência", async () => {
+    const venc = somarDias(hoje, 4);
+    const [rej, ok, agend] = [await novaConta({ vencimento: venc, valor: 811.11 }), await novaConta({ vencimento: venc, valor: 722.22 }), await novaConta({ vencimento: venc, valor: 633.33 })];
+    const pgs = [];
+    for (const c of [rej, ok, agend]) {
+      expect(c.situacao).toBe("APROVADA"); // abaixo da alçada mínima
+      const pg = await programarPagamento(db, ator("Juliana"), c.id, { data: venc, banco: "Bradesco" });
+      await marcarEnviadoAoBanco(db, ator("Juliana"), pg.id);
+      pgs.push(pg);
+    }
+    const arquivo = gerarRetornoCnab240("237", [
+      { tipo: "A", codigo: pgs[0].codigo, favorecido: "TESTE", valor: 811.11, data: venc, ocorrencia: "AG" },
+      { tipo: "A", codigo: pgs[1].codigo, favorecido: "TESTE", valor: 722.22, data: venc, ocorrencia: "00" },
+      { tipo: "A", codigo: pgs[2].codigo, favorecido: "TESTE", valor: 633.33, data: venc, ocorrencia: "BD" },
+    ]);
+    const r = await processarArquivoBancario(E, ator("Juliana"), "retorno-teste.ret", Buffer.from(arquivo, "latin1"));
+    expect(r).toMatchObject({ total: 3, rejeitados: 1, confirmados: 1, agendados: 1 });
+
+    expect((await db.conta.findUniqueOrThrow({ where: { id: rej.id } })).situacao).toBe("APROVADA");
+    expect((await db.pagamento.findUniqueOrThrow({ where: { id: pgs[0].id } })).situacao).toBe("REJEITADO");
+    expect((await db.alerta.findFirstOrThrow({ where: { contaId: rej.id, tipo: "PAGAMENTO_REJEITADO" } })).gravidade).toBe("CRITICA");
+
+    expect((await db.conta.findUniqueOrThrow({ where: { id: ok.id } })).situacao).toBe("PAGA");
+    expect((await db.pagamento.findUniqueOrThrow({ where: { id: pgs[1].id } })).evidencia).toBe("CNAB240");
+
+    expect((await db.conta.findUniqueOrThrow({ where: { id: agend.id } })).situacao).toBe("AGUARDANDO_CONFIRMACAO");
+
+    await expect(processarArquivoBancario(E, ator("Juliana"), "de-novo.ret", Buffer.from(arquivo, "latin1"))).rejects.toThrow(/já foi importado/);
+  });
+  it("confirmação manual exige comprovante anexado", async () => {
+    const c = await novaConta({ vencimento: somarDias(hoje, 6), valor: 455.55 });
+    const pg = await programarPagamento(db, ator("Juliana"), c.id, { data: somarDias(hoje, 6), banco: "Banco Inter" });
+    await expect(confirmarPagamentoManual(db, ator("Juliana"), pg.id, { valorPago: 455.55, dataEfetiva: hoje })).rejects.toThrow(/comprovante/);
+  });
+});
+
+describe("7. Responsável de férias", () => {
+  it("os avisos vão para quem cobre as férias, não para quem está fora", async () => {
+    const c = await novaConta({ vencimento: somarDias(hoje, 2), filial: "Londrina", responsavel: "Rafael", substituto: "Marcos" });
+    await gerarLembretes(db, E, agora);
+    const n = await notifs(c.id);
+    expect(n.length).toBeGreaterThan(0);
+    expect(n.every((x) => x.usuarioId === U.Juliana)).toBe(true);
+    expect(n[0].mensagem).toMatch(/férias/);
+  });
+});
+
+describe("8. Notificação que não foi entregue", () => {
+  it("tenta 3 vezes, abre alerta crítico e avisa os gestores; o aviso continua no sistema", async () => {
+    const c = await novaConta({ vencimento: somarDias(hoje, 3), filial: "Ponta Grossa", responsavel: "Paula" });
+    await gerarLembretes(db, E, agora);
+    const email = (await notifs(c.id, "EMAIL"))[0];
+    for (const min of [0, 6, 20]) await entregarPendentes(db, E, new Date(agora.getTime() + min * 60_000), transporteSimulado);
+    const depois = await db.notificacao.findUniqueOrThrow({ where: { id: email.id } });
+    expect(depois.situacao).toBe("FALHOU");
+    expect(depois.tentativas).toBe(3);
+    expect((await db.alerta.findUniqueOrThrow({ where: { chave: `notif:${email.id}` } })).gravidade).toBe("CRITICA");
+    const aosGestores = await db.notificacao.findMany({ where: { chave: { contains: `FALHA-ENTREGA-${email.id}` } } });
+    expect(aosGestores.map((x) => x.usuarioId)).toEqual(expect.arrayContaining([U.Fernanda, U.Ana]));
+    expect((await notifs(c.id)).some((x) => x.usuarioId === U.Paula)).toBe(true);
+  });
+});
+
+describe("9. Conta que vence em feriado", () => {
+  it("ajusta o 'pagar até' conforme a regra da categoria e o feriado local da filial", async () => {
+    const ano = hoje.getUTCFullYear() + 1;
+    const natal = dia(`${ano}-12-25`);
+    const tributo = await novaConta({ vencimento: natal, categoria: "Tributos federais", filial: "Curitiba" });
+    const pneu = await novaConta({ vencimento: natal, categoria: "Pneus", filial: "Curitiba" });
+    const fer = await carregarFeriados(db, somarDias(natal, -10), somarDias(natal, 10));
+    expect(tributo.vencimentoEfetivo < natal).toBe(true);
+    expect(pneu.vencimentoEfetivo > natal).toBe(true);
+    for (const c of [tributo, pneu]) expect(ehDiaUtil(c.vencimentoEfetivo, { uf: "PR", municipio: "Curitiba" }, fer)).toBe(true);
+
+    // Aniversário de Londrina (municipal): muda o prazo em Londrina, não em Guarulhos
+    const aniv = dia(`${ano}-12-10`);
+    if (![0, 6].includes(aniv.getUTCDay())) {
+      const lon = await novaConta({ vencimento: aniv, categoria: "Pneus", filial: "Londrina" });
+      const gru = await novaConta({ vencimento: aniv, categoria: "Pneus", filial: "Guarulhos" });
+      expect(iso(lon.vencimentoEfetivo)).not.toBe(iso(aniv));
+      expect(iso(gru.vencimentoEfetivo)).toBe(iso(aniv));
+    }
+  });
+});
+
+describe("10. Interrupção temporária do servidor", () => {
+  it("ao voltar, envia só o aviso mais recente que ficou para trás, sem rajada nem duplicidade", async () => {
+    const c = await novaConta({ vencimento: somarDias(hoje, 2) }); // os marcos de 30, 15, 7 e 3 dias "passaram" com o servidor fora
+    await gerarLembretes(db, E, agora);
+    await gerarLembretes(db, E, agora);
+    const marcos = (await notifs(c.id)).map((x) => marcoDe(x.chave));
+    expect(marcos).toHaveLength(1);
+    expect(["D-3", "D-1", "D-0"]).toContain(marcos[0]);
+  });
+  it("rotina parada vira alerta crítico e o alerta fecha quando ela volta a rodar", async () => {
+    await executar("lembretes", async () => "ok");
+    const umaHoraDepois = new Date(Date.now() + 3600_000);
+    await vigiarRotinas(umaHoraDepois);
+    const chave = `rotina:lembretes:${iso(hojeSP(umaHoraDepois))}`;
+    expect((await db.alerta.findUniqueOrThrow({ where: { chave } })).gravidade).toBe("CRITICA");
+    await executar("lembretes", async () => "ok");
+    await vigiarRotinas(new Date());
+    if (iso(hojeSP(umaHoraDepois)) === iso(hojeSP())) expect((await db.alerta.findUniqueOrThrow({ where: { chave } })).resolvidoEm).not.toBeNull();
+  });
+  it("erro dentro de uma rotina é registrado, nunca engolido", async () => {
+    await expect(executar("deteccoes", async () => { throw new Error("banco fora do ar (simulado)"); })).rejects.toThrow();
+    const ult = await db.execucaoRotina.findFirstOrThrow({ where: { rotina: "deteccoes" }, orderBy: { inicio: "desc" } });
+    expect(ult.sucesso).toBe(false);
+    expect(ult.detalhe).toMatch(/banco fora do ar/);
+  });
+});
+
+describe("11. Tentativa de acesso não autorizado", () => {
+  it("é auditada e vira alerta", async () => {
+    await registrarAcessoNegado({ ...ator("Roberto"), ip: "203.0.113.9" }, "conta.aprovar", null);
+    expect(await db.auditoria.count({ where: { acao: "ACESSO_NEGADO", usuarioId: U.Roberto } })).toBe(1);
+    expect(await db.alerta.count({ where: { empresaId: E, tipo: "ACESSO_NEGADO", titulo: { contains: "Roberto" } } })).toBe(1);
+  });
+  it("segregação: quem lança não aprova, consulta não aprova, ninguém aprova dois níveis", async () => {
+    const c = await novaConta({ vencimento: somarDias(hoje, 30), valor: 25_000, criador: "Juliana" }); // exige analista + gestor
+    expect(c.situacao).toBe("AGUARDANDO_APROVACAO");
+    const papeis = async (n: string) => (await db.papelUsuario.findMany({ where: { usuarioId: U[n] } })).map((p) => ({ perfil: p.perfil, filialId: p.filialId }));
+    await expect(decidirAprovacao(db, ator("Juliana"), await papeis("Juliana"), c.id, "APROVADA")).rejects.toThrow(/lançou/);
+    await expect(decidirAprovacao(db, ator("Roberto"), await papeis("Roberto"), c.id, "APROVADA")).rejects.toThrow(/alçada/);
+    await decidirAprovacao(db, ator("Fernanda"), await papeis("Fernanda"), c.id, "APROVADA");
+    await expect(decidirAprovacao(db, ator("Fernanda"), await papeis("Fernanda"), c.id, "APROVADA")).rejects.toThrow(/dois níveis/);
+  });
+  it("a trilha de auditoria não pode ser alterada nem apagada, e a cadeia confere", async () => {
+    await expect(db.$executeRawUnsafe(`UPDATE "Auditoria" SET acao = 'ADULTERADO' WHERE id = (SELECT min(id) FROM "Auditoria")`)).rejects.toThrow();
+    await expect(db.$executeRawUnsafe(`DELETE FROM "Auditoria"`)).rejects.toThrow();
+    expect((await verificarCadeia(db)).ok).toBe(true);
+  });
+});
