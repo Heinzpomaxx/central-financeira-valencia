@@ -16,6 +16,8 @@ import { executar, vigiarRotinas } from "@/lib/rotinas";
 import { registrarAcessoNegado } from "@/lib/auth/sessao";
 import { verificarCadeia, type Ator } from "@/lib/auditoria";
 import { ehDiaUtil, carregarFeriados } from "@/lib/feriados";
+import { decodificar, importarRelatorio677, criarContaDoLancamento, ignorarLancamento, reabrirLancamento, verificarLancamentosPendentes } from "@/lib/integracoes/ssw677";
+import { arquivo677, item } from "./fixtures/ssw677";
 
 let E = "";
 let U: Record<string, string> = {};
@@ -373,5 +375,81 @@ describe("Alterações depois da aprovação", () => {
     expect(Number((await db.conta.findUniqueOrThrow({ where: { id: c.id } })).valor)).toBe(845.9);
     // Mudar só a descrição continua permitido.
     await editarConta(db, ator("Marcos"), c.id, { descricao: "Descrição corrigida" });
+  });
+});
+
+describe("Relatório 677 do SSW", () => {
+  const ddmmaa = (d: Date) => `${iso(d).slice(8, 10)}/${iso(d).slice(5, 7)}/${iso(d).slice(2, 4)}`;
+  const arq = () => decodificar(arquivo677([
+    item({ sigla: "GRU", numero: "677001", doc: "11.444.777/0001-61", nome: "OFICINA DIESEL (FICTÍCIO)", evento: "5409 - MANUTENCAO DE FROTA", inclusao: ddmmaa(somarDias(hoje, -5)), nf: "0000007001", valor: "2.450,00" }),
+    item({ sigla: "LDA", numero: "677002", doc: "111.111.111-11", nome: "DIVERSOS", evento: "1000 - CHAPA OPERACAO", inclusao: ddmmaa(somarDias(hoje, -1)), nf: "0000007002", valor: "180,00" }),
+    item({ sigla: "QQQ", numero: "677003", doc: "11.444.777/0001-61", nome: "OFICINA DIESEL (FICTÍCIO)", evento: "5317 - TARIFAS BANCARIAS", inclusao: ddmmaa(somarDias(hoje, -2)), nf: "0000007003", valor: "35,90" }),
+    item({ sigla: "GRU", numero: "677004", doc: "11.222.333/0001-81", nome: "FORNECEDOR DE TESTE (FICTÍCIO)", evento: "5101 - FRETE TRANSFERENCIA", inclusao: ddmmaa(somarDias(hoje, -60)), nf: "0000007004", valor: "900,00" }),
+    item({ sigla: "MGA", numero: "677005", doc: "11.222.333/0001-81", nome: "FORNECEDOR DE TESTE (FICTÍCIO)", evento: "5101 - FRETE TRANSFERENCIA", inclusao: ddmmaa(somarDias(hoje, -2)), nf: "0000007005", valor: "640,00" }),
+  ]));
+  let r: Awaited<ReturnType<typeof importarRelatorio677>>;
+
+  beforeAll(async () => {
+    await db.filial.update({ where: { id: F.Guarulhos }, data: { siglasSsw: ["GRU"] } });
+    await db.filial.update({ where: { id: F.Londrina }, data: { siglasSsw: ["LDA", "LDB"] } });
+    await db.filial.update({ where: { id: F["Maringá"] }, data: { siglasSsw: ["MGA"] } });
+    // Conta que já existe na central para o lançamento 677005 (mesmo fornecedor e nota): deve ser ligada, não duplicada.
+    await criarConta(db, ator("Marcos"), { empresaId: E, filialId: F["Maringá"], fornecedorId: FORN, categoriaId: CAT["Pedágio"], descricao: "Frete já lançado",
+      numeroNotaFiscal: "7005", valor: 640, vencimento: somarDias(hoje, 10) });
+    r = await importarRelatorio677(E, ator("Juliana"), "677-ficticio.sswweb", arq(), somarDias(hoje, -30));
+  });
+
+  it("não cria conta sem vencimento: põe na fila, liga ao que já existe e guarda o antigo como histórico", async () => {
+    expect(r).toMatchObject({ lancamentos: 5, novos: 5, vinculados: 1, siglasSemFilial: ["QQQ"] });
+    expect(await db.fornecedor.count({ where: { empresaId: E, documento: "11444777000161" } })).toBe(1); // cadastrado sem dados bancários
+    const sit = Object.fromEntries((await db.lancamentoSsw.findMany({ where: { numero: { startsWith: "6770" } } })).map((l) => [l.numero, l.situacao]));
+    expect(sit).toEqual({ "677001": "PENDENTE", "677002": "PENDENTE", "677003": "PENDENTE", "677004": "HISTORICO", "677005": "VINCULADO" });
+    expect(await db.conta.count({ where: { idSsw: { startsWith: "6770" } } })).toBe(0);
+    const div = await db.divergenciaImportacao.findMany({ where: { importacaoId: r.importacaoId } });
+    expect(div.map((d) => d.tipo).sort()).toEqual(["FORNECEDOR_GENERICO", "UNIDADE_SEM_FILIAL"]);
+  });
+
+  it("reimportar o mesmo arquivo não duplica nada", async () => {
+    const r2 = await importarRelatorio677(E, ator("Juliana"), "677-ficticio.sswweb", arq(), somarDias(hoje, -30));
+    expect(r2).toMatchObject({ novos: 0, atualizados: 0, fornecedoresNovos: 0 });
+    expect(await db.lancamentoSsw.count({ where: { numero: { startsWith: "6770" } } })).toBe(5);
+  });
+
+  it("com o vencimento informado vira conta no fluxo normal, e a categoria do evento fica sugerida", async () => {
+    const l = await db.lancamentoSsw.findFirstOrThrow({ where: { numero: "677001" } });
+    const venc = somarDias(hoje, 12);
+    const c = await criarContaDoLancamento(db, ator("Marcos"), l.id, { vencimento: venc, categoriaId: CAT["Manutenção de veículos"] });
+    expect(c).toMatchObject({ idSsw: "677001", numeroNotaFiscal: "7001", origem: "SSW", filialId: F.Guarulhos });
+    expect(Number(c.valor)).toBe(2450);
+    expect(c.situacao).toBe("AGUARDANDO_APROVACAO"); // acima de R$ 1.000: segue as alçadas
+    expect((await db.lancamentoSsw.findUniqueOrThrow({ where: { id: l.id } })).situacao).toBe("VINCULADO");
+    expect((await db.categoria.findUniqueOrThrow({ where: { id: CAT["Manutenção de veículos"] } })).eventosSsw).toContain("5409");
+    await expect(criarContaDoLancamento(db, ator("Marcos"), l.id, { vencimento: venc, categoriaId: CAT["Pedágio"] })).rejects.toThrow(/já virou conta/);
+  });
+
+  it("fornecedor genérico do SSW exige o fornecedor de verdade; unidade sem filial exige a filial", async () => {
+    const generico = await db.lancamentoSsw.findFirstOrThrow({ where: { numero: "677002" } });
+    await expect(criarContaDoLancamento(db, ator("Juliana"), generico.id, { vencimento: somarDias(hoje, 5), categoriaId: CAT["Pedágio"] })).rejects.toThrow(/fornecedor de verdade/);
+    const c = await criarContaDoLancamento(db, ator("Juliana"), generico.id, { vencimento: somarDias(hoje, 5), categoriaId: CAT["Pedágio"], documento: "529.982.247-25", nomeFornecedor: "José Chapa (fictício)" });
+    expect((await db.fornecedor.findUniqueOrThrow({ where: { id: c.fornecedorId } })).documento).toBe("52998224725");
+    const semFilial = await db.lancamentoSsw.findFirstOrThrow({ where: { numero: "677003" } });
+    await expect(criarContaDoLancamento(db, ator("Juliana"), semFilial.id, { vencimento: somarDias(hoje, 5), categoriaId: CAT["Pedágio"] })).rejects.toThrow(/Informe a filial/);
+  });
+
+  it("ignorar exige motivo e fica auditado; dá para devolver à fila", async () => {
+    const l = await db.lancamentoSsw.findFirstOrThrow({ where: { numero: "677003" } });
+    await expect(ignorarLancamento(db, ator("Juliana"), l.id, "")).rejects.toThrow(/por que/);
+    await ignorarLancamento(db, ator("Juliana"), l.id, "Tarifa debitada automaticamente");
+    expect(await db.auditoria.count({ where: { acao: "LANCAMENTO_SSW_IGNORADO", entidadeId: l.id } })).toBe(1);
+    await reabrirLancamento(db, ator("Juliana"), l.id);
+    expect((await db.lancamentoSsw.findUniqueOrThrow({ where: { id: l.id } })).situacao).toBe("PENDENTE");
+  });
+
+  it("lançamento parado na fila vira alerta, que fecha quando a fila esvazia", async () => {
+    expect(await verificarLancamentosPendentes(db, E, agora, 0)).toBeGreaterThan(0);
+    expect((await db.alerta.findUniqueOrThrow({ where: { chave: "ssw677:pendentes" } })).resolvidoEm).toBeNull();
+    for (const l of await db.lancamentoSsw.findMany({ where: { empresaId: E, situacao: "PENDENTE" } })) await ignorarLancamento(db, ator("Juliana"), l.id, "Teste: limpar a fila");
+    expect(await verificarLancamentosPendentes(db, E, agora, 0)).toBe(0);
+    expect((await db.alerta.findUniqueOrThrow({ where: { chave: "ssw677:pendentes" } })).resolvidoEm).not.toBeNull();
   });
 });

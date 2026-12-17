@@ -4,6 +4,8 @@
  * Situação verificada (dez/2026): não há API pública documentada do SSW para contas a pagar.
  * O caminho do MVP é importar a planilha (Excel/CSV) exportada do relatório de contas a pagar do SSW.
  *
+ * O relatório 677 do SSW (produtos do contas a pagar, sem vencimento) tem leitor próprio em ssw677.ts.
+ *
  * ATENÇÃO: o layout de colunas abaixo é um LAYOUT SIMULADO, definido por nós, até recebermos uma
  * exportação real. O reconhecimento é por nome de coluna (com sinônimos), então ajustar para o arquivo
  * real é uma questão de acrescentar sinônimos em COLUNAS.
@@ -70,16 +72,17 @@ export function lerValor(v: unknown): number | null {
 export function lerData(v: unknown): Date | null {
   if (v instanceof Date && !isNaN(v.getTime())) return new Date(Date.UTC(v.getUTCFullYear(), v.getUTCMonth(), v.getUTCDate()));
   const s = String(v ?? "").trim();
-  let m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-  if (m) return dia(`${m[3]}-${m[2]}-${m[1]}`);
+  let m = s.match(/^(\d{2})\/(\d{2})\/(\d{4}|\d{2})$/);
+  if (m) return dia(`${m[3].length === 2 ? `20${m[3]}` : m[3]}-${m[2]}-${m[1]}`);
   m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (m) return dia(`${m[1]}-${m[2]}-${m[3]}`);
   return null;
 }
 
 export async function lerPlanilha(nome: string, conteudo: Buffer): Promise<string[][]> {
-  if (/\.csv$|\.txt$/i.test(nome)) {
-    const texto = conteudo.toString("utf8").replace(/^﻿/, "");
+  if (/\.csv$|\.txt$|\.sswweb$/i.test(nome)) {
+    const utf8 = conteudo.toString("utf8");
+    const texto = (utf8.includes("\uFFFD") ? conteudo.toString("latin1") : utf8).replace(/^﻿/, ""); // SSW exporta em ISO-8859-1
     const r = Papa.parse<string[]>(texto, { delimiter: "", skipEmptyLines: true });
     return r.data;
   }

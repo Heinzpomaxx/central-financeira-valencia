@@ -23,6 +23,7 @@ export const NOME_ALERTA: Record<TipoAlerta, string> = {
   ROTINA_ATRASADA: "Rotina automática atrasada",
   ACESSO_NEGADO: "Tentativa de acesso não autorizado",
   FERIADOS_NAO_CARREGADOS: "Feriados não carregados",
+  LANCAMENTO_SSW_PENDENTE: "Lançamento do SSW sem vencimento",
 };
 
 /** Abre um alerta (idempotente pela chave). Se já existe aberto, só atualiza o detalhe. */

@@ -20,6 +20,7 @@ esteja resolvida.
 | Cadastro, aprovação, programação e baixa de contas | **Real** | Regras de segregação, alçadas, conferência dupla e evidência obrigatória |
 | Lembretes, escalonamento, feriados e alertas | **Real** | Rodam no `worker`, mesmo sem ninguém com a central aberta |
 | Importação de planilha exportada do SSW (Excel/CSV) | **Real** | Caminho oficial do MVP. Não duplica, detecta alterações e divergências |
+| Relatório 677 do SSW (.sswweb) | **Real** (formato conferido com arquivo real) | Sem vencimento no arquivo: os lançamentos entram numa fila para informar o vencimento |
 | Sincronização automática com o SSW | **SIMULADA** | Não encontramos API pública de contas a pagar do SSW. O simulador demonstra o comportamento (inclusive falhas) e vem **desligado** na instalação de produção |
 | Retorno CNAB 240 (Bradesco) e extrato OFX (Bradesco e Inter) | **Real** (leitura de arquivo) | Layout e códigos de ocorrência conferidos com o manual Multipag 240 do Bradesco (segmentos A, J, N e O). O Inter não publica retorno CNAB de pagamentos para conta PJ: confirme pagamentos do Inter pelo OFX ou comprovante. Teste com um retorno real antes de usar em produção |
 | Gerador de arquivos bancários de teste | **FICTÍCIO** | Só aparece com `DEMO=true` |
@@ -37,7 +38,26 @@ A lista de WebAPIs e webservices do SSW da Valência **não tem nenhum serviço 
 - *Envio de Faturas Emitidas / Liquidadas / Canceladas*: são faturas de frete (contas **a receber**), não a pagar.
 - Os demais são rastreamento, coleta, cotação, CT-e, ocorrências, etiquetas e abastecimento.
 
-Por isso a importação de planilha exportada do SSW continua sendo o caminho principal. A listagem de despesas do SSW
+Por isso a importação de planilha exportada do SSW continua sendo o caminho principal.
+
+### Relatório 677 do SSW (produtos do contas a pagar)
+
+Em *Integração SSW › Importar*, escolha o arquivo `.sswweb` exportado pela opção 677. O formato foi conferido com uma
+exportação real (ISO-8859-1, separador `;`, uma linha por produto, datas `dd/mm/aa`). O que a central faz com ele:
+
+- junta os produtos de cada lançamento (unidade + `NUM_LANCAMENTO`) e soma o valor;
+- cadastra os fornecedores novos (nome e CNPJ/CPF; **nunca** dados bancários);
+- liga o lançamento a uma conta que já exista na central (mesmo número do SSW, ou mesmo fornecedor e nota fiscal);
+- **não cria contas sozinho**, porque o 677 não traz vencimento, parcelas nem situação do pagamento. Os lançamentos
+  incluídos a partir da data escolhida entram na fila *Integração SSW › Lançamentos*; os anteriores ficam no histórico.
+  Na fila, alguém informa o vencimento (vira conta no fluxo normal) ou registra por que não precisa de conta. Lançamento
+  parado na fila há mais de 3 dias vira alerta;
+- a categoria escolhida para cada evento do SSW (ex.: `5409 - MANUTENCAO DE FROTA`) fica sugerida nas próximas vezes;
+- lançamentos com CPF genérico no SSW (ex.: `111.111.111-11 DIVERSOS`) pedem o fornecedor de verdade ao virar conta.
+
+As unidades do SSW são ligadas às filiais em *Cadastros › Filiais › Siglas no SSW*. A instalação já liga GRU (Guarulhos),
+LDA e LDB (Londrina), MGA e MGB (Maringá). As demais siglas do arquivo (MTZ, MTB, FRT, FRB, SAO, CNL, CLO) aparecem como
+"unidade sem filial" até alguém decidir a qual filial pertencem. A listagem de despesas do SSW
 (opção 475, segundo outro projeto que integra com o SSW; confirme no seu menu) é a candidata para gerar essa planilha.
 Se o suporte do SSW liberar uma exportação agendada (arquivo por e-mail ou SFTP), a central pode ler esse arquivo
 automaticamente sem mudar o resto.
