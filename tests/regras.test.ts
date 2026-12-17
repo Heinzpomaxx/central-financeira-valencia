@@ -8,6 +8,7 @@ import { mapearCabecalho, interpretarLinhas, lerValor, lerData } from "@/lib/int
 import { cnpjValido, cpfValido } from "@/lib/documentos";
 import { decodificar, ehRelatorio677, lerRelatorio677 } from "@/lib/integracoes/ssw677";
 import { arquivo677, item } from "./fixtures/ssw677";
+import { resolverFilialSsw, nomeUnidade, PREFIXO_EMPRESA } from "@/lib/dominio/filiais";
 import { canonico } from "@/lib/auditoria";
 import { dia, iso } from "@/lib/datas";
 
@@ -212,5 +213,27 @@ describe("relatório 677 do SSW (produtos do contas a pagar)", () => {
   });
   it("não confunde a planilha comum com o 677", () => {
     expect(ehRelatorio677("ID Lançamento;Fornecedor;Valor\n1;X;10")).toBe(false);
+  });
+});
+
+describe("Unidade do SSW → filial", () => {
+  const filiais = [
+    { id: "a", nome: "Transvalen Londrina", cnpj: "11111111000101", siglasSsw: ["MTZ", "LDA", "FRT"] },
+    { id: "b", nome: "Transdelta Londrina", cnpj: null, siglasSsw: ["MTB", "LDB"] },
+  ];
+  it("CNPJ do estabelecimento primeiro, sigla depois", () => {
+    expect(resolverFilialSsw(filiais, "QQQ", "11.111.111/0001-01")).toEqual({ filialId: "a", por: "CNPJ" });
+    expect(resolverFilialSsw(filiais, "ldb", "22222222000101")).toEqual({ filialId: "b", por: "SIGLA" });
+    expect(resolverFilialSsw(filiais, "FRT", "")).toEqual({ filialId: "a", por: "SIGLA" });
+    expect(resolverFilialSsw(filiais, "XYZ", null)).toEqual({ filialId: null });
+  });
+  it("sigla de filial que tem outro CNPJ fica sem filial (conflito)", () => {
+    expect(resolverFilialSsw(filiais, "MTZ", "33333333000101")).toEqual({ filialId: null, conflito: { filial: "Transvalen Londrina", cnpjCadastrado: "11111111000101" } });
+  });
+  it("nome da escolha do filtro", () => {
+    const g = [{ id: "g1", nome: "Transvalen", filiais: [{ id: "a", nome: "Transvalen Londrina" }] }];
+    expect(nomeUnidade(g, `${PREFIXO_EMPRESA}g1`)).toBe("Transvalen (todas as filiais)");
+    expect(nomeUnidade(g, "a")).toBe("Transvalen Londrina");
+    expect(nomeUnidade(g, "zzz")).toBeNull();
   });
 });

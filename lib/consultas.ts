@@ -1,5 +1,6 @@
 import { db } from "./db";
 import { filtroFilial } from "./auth/sessao";
+import { whereUnidade, opcoesUnidades } from "./dominio/filiais";
 import { hojeSP, somarDias, dia } from "./datas";
 import { SITUACOES_ABERTAS } from "./dominio/contas";
 import type { Prisma } from "@/generated/prisma/client";
@@ -15,7 +16,7 @@ export function whereContas(empresaId: string, filiais: string[] | null, f: Filt
   const hoje = hojeSP();
   const w: Prisma.ContaWhereInput = { empresaId, ...filtroFilial(filiais) };
   const and: Prisma.ContaWhereInput[] = [];
-  if (f.filial) and.push({ filialId: f.filial });
+  if (f.filial) and.push(whereUnidade(null, f.filial));
   if (f.categoria) and.push({ categoriaId: f.categoria });
   if (f.fornecedor) and.push({ fornecedorId: f.fornecedor });
   if (f.responsavel) and.push({ OR: [{ responsavelId: f.responsavel }, { substitutoId: f.responsavel }] });
@@ -78,7 +79,7 @@ export async function aprovacoesParaMim(empresaId: string, usuarioId: string, pa
 
 export async function opcoesFiltro(empresaId: string, filiais: string[] | null) {
   const [fil, cat, forn, usu] = await Promise.all([
-    db.filial.findMany({ where: { empresaId, ...(filiais ? { id: { in: filiais } } : {}) }, orderBy: { nome: "asc" } }),
+    opcoesUnidades(empresaId, filiais),
     db.categoria.findMany({ where: { empresaId }, orderBy: { nome: "asc" } }),
     db.fornecedor.findMany({ where: { empresaId }, orderBy: { nome: "asc" } }),
     db.usuario.findMany({ where: { empresaId, ativo: true }, orderBy: { nome: "asc" } }),

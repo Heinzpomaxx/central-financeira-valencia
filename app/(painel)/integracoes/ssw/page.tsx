@@ -9,6 +9,7 @@ export const metadata = { title: "Integração SSW" };
 
 const NOME_DIV: Record<string, { rotulo: string; tom: "vermelho" | "ambar" | "azul" | "cinza" }> = {
   REJEITADA: { rotulo: "Linha rejeitada", tom: "vermelho" },
+  CNPJ_FILIAL_DIVERGENTE: { rotulo: "CNPJ da unidade diferente do cadastro", tom: "vermelho" },
   SUSPEITA_DUPLICIDADE: { rotulo: "Suspeita de duplicidade", tom: "vermelho" },
   CONFLITO_ENCERRADA: { rotulo: "Conflito com conta encerrada", tom: "vermelho" },
   PAGA_NO_SSW: { rotulo: "Paga no SSW, sem confirmação", tom: "ambar" },

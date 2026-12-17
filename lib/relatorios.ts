@@ -1,5 +1,5 @@
+import { whereUnidade } from "./dominio/filiais";
 import { db } from "./db";
-import { filtroFilial } from "./auth/sessao";
 import { whereContas, type FiltrosContas } from "./consultas";
 import { NOME_SITUACAO, SITUACOES_ABERTAS } from "./dominio/contas";
 import { hojeSP, somarDias, diferencaDias, dia, iso, competencia, fmtDia } from "./datas";
@@ -15,6 +15,7 @@ export const RELATORIOS = {
   vencidas: { nome: "Contas vencidas em aberto", descricao: "O que já passou do vencimento e não tem pagamento confirmado." },
   juros: { nome: "Juros e multas pagos", descricao: "Quanto custaram os atrasos, conta a conta." },
   fornecedor: { nome: "Gastos por fornecedor", descricao: "Total lançado, pago e em aberto por fornecedor." },
+  empresa: { nome: "Gastos por empresa do grupo", descricao: "Transvalen, Transdelta, CNL: total por empresa." },
   filial: { nome: "Gastos por filial", descricao: "Comparativo entre as filiais." },
   centro: { nome: "Gastos por centro de custo", descricao: "Total por centro de custo." },
   evolucao: { nome: "Evolução mensal", descricao: "Lançado, pago e juros nos últimos 12 meses." },
@@ -39,7 +40,7 @@ function periodo(f: FiltrosRelatorio) {
 }
 
 function filtroContas(ctx: Ctx, f: FiltrosRelatorio) {
-  return { empresaId: ctx.empresaId, ...filtroFilial(ctx.filiais), ...(f.filial ? { filialId: f.filial } : {}) };
+  return { empresaId: ctx.empresaId, ...whereUnidade(ctx.filiais, f.filial) };
 }
 
 export async function montarRelatorio(tipo: TipoRelatorio, ctx: Ctx, f: FiltrosRelatorio): Promise<Relatorio> {
@@ -78,11 +79,11 @@ export async function montarRelatorio(tipo: TipoRelatorio, ctx: Ctx, f: FiltrosR
       const linhas = pgs.map((x) => ({ fornecedor: x.conta.fornecedor.nome, descricao: x.conta.descricao, filial: x.conta.filial.nome, vencimento: x.conta.vencimentoEfetivo, pagoEm: x.dataEfetiva, juros: num(x.juros), multa: num(x.multa), total: r2(num(x.juros) + num(x.multa)) }));
       return { titulo: "Juros e multas pagos", subtitulo: p.texto, colunas: [c("fornecedor", "Fornecedor"), c("descricao", "Descrição"), c("filial", "Filial"), c("vencimento", "Vencimento", "data"), c("pagoEm", "Pago em", "data"), c("juros", "Juros", "moeda"), c("multa", "Multa", "moeda"), c("total", "Total", "moeda")], linhas, totais: { fornecedor: "Total", juros: soma(linhas, "juros"), multa: soma(linhas, "multa"), total: soma(linhas, "total") } };
     }
-    case "fornecedor": case "filial": case "centro": {
-      const contas = await db.conta.findMany({ where: { ...filtroContas(ctx, f), vencimentoEfetivo: { gte: p.de, lte: p.ate }, situacao: { not: "CANCELADA" } }, include: { fornecedor: true, filial: true, centroCusto: true } });
+    case "fornecedor": case "empresa": case "filial": case "centro": {
+      const contas = await db.conta.findMany({ where: { ...filtroContas(ctx, f), vencimentoEfetivo: { gte: p.de, lte: p.ate }, situacao: { not: "CANCELADA" } }, include: { fornecedor: true, filial: { include: { empresaGrupo: true } }, centroCusto: true } });
       const grupos = new Map<string, { nome: string; qtd: number; total: number; pago: number; aberto: number }>();
       for (const x of contas) {
-        const nome = tipo === "fornecedor" ? x.fornecedor.nome : tipo === "filial" ? x.filial.nome : (x.centroCusto ? `${x.centroCusto.codigo} · ${x.centroCusto.nome}` : "Sem centro de custo");
+        const nome = tipo === "fornecedor" ? x.fornecedor.nome : tipo === "empresa" ? x.filial.empresaGrupo.nome : tipo === "filial" ? x.filial.nome : (x.centroCusto ? `${x.centroCusto.codigo} · ${x.centroCusto.nome}` : "Sem centro de custo");
         const g = grupos.get(nome) ?? { nome, qtd: 0, total: 0, pago: 0, aberto: 0 };
         g.qtd++; g.total += num(x.valor);
         if (x.situacao === "PAGA") g.pago += num(x.valor); else g.aberto += num(x.valor);
@@ -90,7 +91,7 @@ export async function montarRelatorio(tipo: TipoRelatorio, ctx: Ctx, f: FiltrosR
       }
       const totalGeral = [...grupos.values()].reduce((s, g) => s + g.total, 0);
       const linhas = [...grupos.values()].sort((a, b) => b.total - a.total).map((g) => ({ ...g, total: r2(g.total), pago: r2(g.pago), aberto: r2(g.aberto), pct: totalGeral ? r2((g.total / totalGeral) * 100) : 0 }));
-      const rot = tipo === "fornecedor" ? "Fornecedor" : tipo === "filial" ? "Filial" : "Centro de custo";
+      const rot = tipo === "fornecedor" ? "Fornecedor" : tipo === "empresa" ? "Empresa" : tipo === "filial" ? "Filial" : "Centro de custo";
       return { titulo: RELATORIOS[tipo].nome, subtitulo: `Vencimentos de ${p.texto}`, colunas: [c("nome", rot), c("qtd", "Contas", "numero"), c("total", "Total", "moeda"), c("pago", "Pago", "moeda"), c("aberto", "Em aberto", "moeda"), c("pct", "% do total", "pct")], linhas, totais: { nome: "Total", qtd: soma(linhas, "qtd"), total: soma(linhas, "total"), pago: soma(linhas, "pago"), aberto: soma(linhas, "aberto") } };
     }
     case "evolucao": {

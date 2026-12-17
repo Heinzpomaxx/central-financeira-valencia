@@ -18,9 +18,10 @@ import { auditar, type Ator } from "../auditoria";
 import { soDigitos, criarConta } from "../dominio/contas";
 import { RegraNegocio } from "../permissoes";
 import { abrirAlerta, resolverAusentes } from "../dominio/alertas";
-import { documentoValido } from "../documentos";
+import { documentoValido, formatarDocumento } from "../documentos";
 import { dia, diferencaDias, hojeSP, iso, somarDias, brl } from "../datas";
 import { lerValor } from "./ssw";
+import { resolverFilialSsw, type FilialResolvida } from "../dominio/filiais";
 
 export const TITULO_677 = "CONSULTA DE PRODUTOS DO CONTAS A PAGAR";
 
@@ -117,9 +118,13 @@ export async function importarRelatorio677(
   const importacao = await db.importacao.create({ data: { empresaId, origem: "SSW_677", arquivo, usuarioId: ator.id } });
   try {
     const r = await db.$transaction(async (tx) => {
-      const filiais = await tx.filial.findMany({ where: { empresaId } });
-      const filialDaSigla = new Map<string, string>();
-      for (const f of filiais) for (const s of f.siglasSsw) filialDaSigla.set(s.toUpperCase(), f.id);
+      const filiais = await tx.filial.findMany({ where: { empresaId }, select: { id: true, nome: true, cnpj: true, siglasSsw: true } });
+      const resolvidas = new Map<string, FilialResolvida>(); // por sigla|CNPJ do estabelecimento
+      const filialDe = (l: Lancamento677) => {
+        const k = `${l.sigla}|${l.cnpjFilial}`;
+        if (!resolvidas.has(k)) resolvidas.set(k, resolverFilialSsw(filiais, l.sigla, l.cnpjFilial));
+        return resolvidas.get(k)!;
+      };
 
       // Fornecedores com CNPJ/CPF válido: cria o que não existe (só nome e documento; nunca dados bancários).
       const docs = [...new Set(lancamentos.filter((l) => l.documentoValido).map((l) => l.documentoFornecedor))];
@@ -135,16 +140,16 @@ export async function importarRelatorio677(
       let novos = 0, atualizados = 0, vinculados = 0;
       const divergencias: { tipo: string; idSsw?: string; linha?: number; detalhe: string }[] = [];
       for (const l of lancamentos) {
-        const filialId = filialDaSigla.get(l.sigla) ?? null;
+        const filialId = filialDe(l).filialId;
         const dados = {
-          filialId, documentoFornecedor: l.documentoFornecedor, nomeFornecedor: l.nomeFornecedor, ufFornecedor: l.ufFornecedor || null,
+          filialId, cnpjFilial: l.cnpjFilial || null, documentoFornecedor: l.documentoFornecedor, nomeFornecedor: l.nomeFornecedor, ufFornecedor: l.ufFornecedor || null,
           cidadeFornecedor: l.cidadeFornecedor || null, eventoCodigo: l.eventoCodigo, eventoNome: l.eventoNome,
           notaFiscal: l.notaFiscal || null, serie: l.serie || null, modeloDoc: l.modeloDoc || null, chaveNfe: l.chaveNfe || null,
           emissao: l.emissao, entrada: l.entrada, inclusao: l.inclusao, valor: l.valor, itens: l.itens, importacaoId: importacao.id,
         };
         const atual = atuais.get(`${l.sigla}|${l.numero}`);
         if (atual) {
-          const mudou = Math.abs(Number(atual.valor) - l.valor) > 0.005 || atual.filialId !== filialId || atual.itens !== l.itens || atual.notaFiscal !== dados.notaFiscal;
+          const mudou = Math.abs(Number(atual.valor) - l.valor) > 0.005 || atual.filialId !== filialId || atual.cnpjFilial !== dados.cnpjFilial || atual.itens !== l.itens || atual.notaFiscal !== dados.notaFiscal;
           if (mudou) {
             await tx.lancamentoSsw.update({ where: { id: atual.id }, data: dados });
             atualizados++;
@@ -176,10 +181,24 @@ export async function importarRelatorio677(
       }
 
       const semFilial = new Map<string, number>();
-      for (const l of lancamentos) if (!filialDaSigla.has(l.sigla)) semFilial.set(l.sigla, (semFilial.get(l.sigla) ?? 0) + 1);
+      const conflitos = new Map<string, { n: number; filial: string; cnpjCadastrado: string; cnpjSsw: string }>();
+      for (const l of lancamentos) {
+        const r = filialDe(l);
+        if (r.filialId) continue;
+        if (r.conflito) {
+          const k = `${l.sigla}|${l.cnpjFilial}`;
+          const c = conflitos.get(k) ?? { n: 0, ...r.conflito, cnpjSsw: l.cnpjFilial };
+          c.n++; conflitos.set(k, c);
+        } else semFilial.set(l.sigla, (semFilial.get(l.sigla) ?? 0) + 1);
+      }
       for (const [sigla, n] of semFilial) {
         divergencias.push({ tipo: "UNIDADE_SEM_FILIAL", idSsw: sigla,
-          detalhe: `${n} lançamento(s) da unidade ${sigla} do SSW. Informe em Cadastros › Filiais a qual filial essa sigla pertence.` });
+          detalhe: `${n} lançamento(s) da unidade ${sigla} do SSW. Informe em Cadastros › Filiais a qual filial essa sigla pertence (ou cadastre o CNPJ do estabelecimento).` });
+      }
+      for (const [k, c] of conflitos) {
+        const sigla = k.split("|")[0];
+        divergencias.push({ tipo: "CNPJ_FILIAL_DIVERGENTE", idSsw: sigla,
+          detalhe: `${c.n} lançamento(s) da unidade ${sigla} vieram com o CNPJ ${formatarDocumento(c.cnpjSsw)}, mas a sigla está na filial ${c.filial}, de CNPJ ${formatarDocumento(c.cnpjCadastrado)}. Eles ficam sem filial até alguém conferir o cadastro.` });
       }
       const genericos = lancamentos.filter((l) => !l.documentoValido);
       if (genericos.length) {
@@ -197,7 +216,7 @@ export async function importarRelatorio677(
       } });
       const res: Resultado677 = {
         importacaoId: importacao.id, linhasLidas, lancamentos: lancamentos.length, novos, atualizados, pendentes: total("PENDENTE"), historico: total("HISTORICO"),
-        vinculados, fornecedoresNovos, siglasSemFilial: [...semFilial.keys()].sort(), rejeitadas: rejeitadas.length,
+        vinculados, fornecedoresNovos, siglasSemFilial: [...new Set([...semFilial.keys(), ...[...conflitos.keys()].map((k) => k.split("|")[0])])].sort(), rejeitadas: rejeitadas.length,
       };
       await auditar(tx, ator, "IMPORTACAO_SSW_677", "Importacao", importacao.id, null, { arquivo, desde: iso(desde), ...res });
       return res;

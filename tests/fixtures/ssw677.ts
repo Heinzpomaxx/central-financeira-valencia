@@ -18,9 +18,20 @@ export function arquivo677(itens: Item[]): Buffer {
   return Buffer.from(linhas.join("\r\n") + "\r\n", "latin1");
 }
 
-export const item = (p: { sigla: string; numero: string; doc: string; nome: string; evento: string; inclusao: string; nf: string; valor: string; produto?: string }): Item => ({
-  FILIAL: p.sigla, CNPJ_FILIAL: "00.000.000/0001-91", EVENTO: p.evento, NUM_LANCAMENTO: `      ${p.numero}`, DATA_INCLUSAO: p.inclusao,
+export const item = (p: { sigla: string; numero: string; doc: string; nome: string; evento: string; inclusao: string; nf: string; valor: string; produto?: string; cnpjFilial?: string }): Item => ({
+  FILIAL: p.sigla, CNPJ_FILIAL: p.cnpjFilial ?? "00.000.000/0001-91", EVENTO: p.evento, NUM_LANCAMENTO: `      ${p.numero}`, DATA_INCLUSAO: p.inclusao,
   CNPJ_FORNECEDOR: p.doc, NOME_FORNECEDOR: p.nome, UF_FORNECEDOR: "PR", CIDADE_FORNECEDOR: "LONDRINA", SERIE_NOTA_FISCAL: "1",
   NOTA_FISCAL: p.nf, DATA_EMISSAO: p.inclusao, DATA_ENTRADA: p.inclusao, MODELO_DOC_FISCAL: "55", DESCRICAO_PRODUTO: p.produto ?? "ITEM",
   QUANTIDADE: "        1,000", UNID_MEDIDA: "UN", PRECO_UNITARIO: `      ${p.valor}`, VALOR_TOTAL: `      ${p.valor}`,
 });
+
+/** CNPJ fictício com dígitos verificadores corretos, a partir de 12 dígitos (raiz + ordem). */
+export function cnpjFicticio(base12: string): string {
+  const dv = (b: string) => {
+    const pesos = b.length === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+    const r = [...b].reduce((s, d, i) => s + Number(d) * pesos[i], 0) % 11;
+    return r < 2 ? "0" : String(11 - r);
+  };
+  const b13 = base12 + dv(base12);
+  return b13 + dv(b13);
+}

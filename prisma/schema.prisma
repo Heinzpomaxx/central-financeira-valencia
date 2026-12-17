@@ -120,6 +120,7 @@ model Empresa {
   cnpj      String   @unique
   criadoEm  DateTime @default(now())
   filiais   Filial[]
+  empresasGrupo EmpresaGrupo[]
   usuarios  Usuario[]
   config    Configuracao?
 }
@@ -140,12 +141,30 @@ model Configuracao {
   fatorValorForaPadrao       Decimal @default(1.5) @db.Decimal(5, 2)
 }
 
+/// Pessoa jurídica do grupo (ex.: Transvalen, Transdelta, CNL Transportes). `Empresa` é o ambiente da central;
+/// cada filial (estabelecimento, com CNPJ próprio) pertence a uma empresa do grupo.
+model EmpresaGrupo {
+  id          String   @id @default(cuid())
+  empresaId   String
+  empresa     Empresa  @relation(fields: [empresaId], references: [id])
+  nome        String
+  razaoSocial String?
+  cnpjRaiz    String?  // 8 primeiros dígitos do CNPJ; as filiais precisam ter CNPJ com esta raiz
+  ativa       Boolean  @default(true)
+  criadoEm    DateTime @default(now())
+  filiais     Filial[]
+
+  @@unique([empresaId, nome])
+}
+
 model Filial {
   id         String   @id @default(cuid())
   empresaId  String
   empresa    Empresa  @relation(fields: [empresaId], references: [id])
+  empresaGrupoId String
+  empresaGrupo   EmpresaGrupo @relation(fields: [empresaGrupoId], references: [id])
   nome       String
-  cnpj       String?
+  cnpj       String?  // CNPJ do estabelecimento (somente dígitos); casa com CNPJ_FILIAL do relatório 677
   uf         String   @db.Char(2)
   municipio  String
   ativa      Boolean  @default(true)
@@ -159,6 +178,7 @@ model Filial {
   papeis     PapelUsuario[]
 
   @@unique([empresaId, nome])
+  @@unique([empresaId, cnpj])
 }
 
 model Usuario {
@@ -460,7 +480,7 @@ model DivergenciaImportacao {
   importacao   Importacao @relation(fields: [importacaoId], references: [id], onDelete: Cascade)
   linha        Int?
   idSsw        String?
-  tipo         String // ALTERADA, REJEITADA, SUSPEITA_DUPLICIDADE, CONFLITO_PAGA
+  tipo         String // ALTERADA, REJEITADA, SUSPEITA_DUPLICIDADE, CONFLITO_PAGA, UNIDADE_SEM_FILIAL, FORNECEDOR_GENERICO, CNPJ_FILIAL_DIVERGENTE
   detalhe      String
 }
 
@@ -586,6 +606,7 @@ model LancamentoSsw {
   empresaId           String
   sigla               String // unidade no SSW
   numero              String // NUM_LANCAMENTO
+  cnpjFilial          String? // CNPJ_FILIAL do relatório (somente dígitos)
   filialId            String?
   documentoFornecedor String // somente dígitos
   nomeFornecedor      String

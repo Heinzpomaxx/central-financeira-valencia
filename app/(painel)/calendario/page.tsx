@@ -1,5 +1,7 @@
+import { opcoesUnidades, whereUnidade, nomeUnidade } from "@/lib/dominio/filiais";
+import { OpcoesUnidade } from "@/components/seletor-unidade";
 import Link from "next/link";
-import { exigirUsuario, filtroFilial } from "@/lib/auth/sessao";
+import { exigirUsuario } from "@/lib/auth/sessao";
 import { db } from "@/lib/db";
 import { Cabecalho, Card, Selo } from "@/components/ui";
 import { TabelaContas } from "@/components/tabela-contas";
@@ -29,7 +31,7 @@ export default async function Calendario({ searchParams }: { searchParams: Promi
   else { ini = new Date(Date.UTC(a, 0, 1)); fim = new Date(Date.UTC(a, 11, 31)); }
 
   const where = {
-    empresaId: u.empresaId, ...filtroFilial(u.filiais), ...(sp.filial ? { filialId: sp.filial } : {}),
+    empresaId: u.empresaId, ...whereUnidade(u.filiais, sp.filial),
     situacao: sp.situacao === "todas" ? { not: "CANCELADA" as const } : { notIn: ["CANCELADA" as const, "PAGA" as const] },
     vencimentoEfetivo: { gte: ini, lte: fim },
   };
@@ -37,7 +39,7 @@ export default async function Calendario({ searchParams }: { searchParams: Promi
     db.conta.findMany({ where, include: INCLUDE_LISTA, orderBy: [{ vencimentoEfetivo: "asc" }, { valor: "desc" }] }),
     db.configuracao.findUnique({ where: { empresaId: u.empresaId } }),
     db.feriado.findMany({ where: { data: { gte: ini, lte: fim }, abrangencia: { in: ["NACIONAL", "BANCARIO"] } } }),
-    db.filial.findMany({ where: { empresaId: u.empresaId, ...(u.filiais ? { id: { in: u.filiais } } : {}) }, orderBy: { nome: "asc" } }),
+    opcoesUnidades(u.empresaId, u.filiais),
   ]);
   const limite = Number(cfg?.limiteConcentracaoDia ?? 50000);
   const porDia = new Map<string, typeof contas>();
@@ -113,7 +115,7 @@ export default async function Calendario({ searchParams }: { searchParams: Promi
         <h2 className="ml-2 text-2xl font-bold capitalize text-marinho-700 dark:text-white">{titulo}</h2>
         <form className="ml-auto flex gap-2">
           <input type="hidden" name="vista" value={vista} /><input type="hidden" name="data" value={iso(ref)} />
-          <select name="filial" defaultValue={sp.filial ?? ""} className="campo !w-auto"><option value="">Todas as filiais</option>{filiais.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}</select>
+          <select name="filial" defaultValue={sp.filial ?? ""} className="campo !w-auto"><OpcoesUnidade grupos={filiais} /></select>
           <select name="situacao" defaultValue={sp.situacao ?? ""} className="campo !w-auto"><option value="">Somente em aberto</option><option value="todas">Incluir pagas</option></select>
           <button className="rounded-lg bg-marinho-700 px-3 text-sm font-semibold text-white">Filtrar</button>
         </form>
