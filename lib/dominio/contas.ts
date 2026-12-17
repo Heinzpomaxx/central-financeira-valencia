@@ -102,7 +102,8 @@ export async function recalcularVencimentos(db: DbLike, empresaId: string) {
   if (!contas.length) return 0;
   const min = contas.reduce((a, c) => (c.vencimento < a ? c.vencimento : a), contas[0].vencimento);
   const max = contas.reduce((a, c) => (c.vencimento > a ? c.vencimento : a), contas[0].vencimento);
-  const feriados = await carregarFeriados(db, min, max);
+  // Folga para os lados: antecipar/postergar pode sair do intervalo dos vencimentos.
+  const feriados = await carregarFeriados(db, somarDias(min, -15), somarDias(max, 15));
   let alteradas = 0;
   for (const c of contas) {
     const ef = vencimentoEfetivo(c.vencimento, c.categoria.regraDiaNaoUtil, { uf: c.filial.uf, municipio: c.filial.municipio }, feriados);

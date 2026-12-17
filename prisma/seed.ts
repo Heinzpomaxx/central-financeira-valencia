@@ -51,19 +51,8 @@ export async function semear(agora = new Date()) {
   const F: Record<string, string> = {};
   for (const [nome, uf, municipio] of filiaisDef) F[nome] = (await db.filial.create({ data: { empresaId: E, nome, uf, municipio } })).id;
 
-  // Feriados: nacionais calculados; estaduais e municipais FICTÍCIOS-PARA-CONFERÊNCIA (marcados como não conferidos)
+  // Feriados: nacionais calculados e locais conferidos das cidades das filiais (lib/feriados.ts › feriadosLocais)
   await garantirFeriados(db, E, agora);
-  const ano = hoje.getUTCFullYear();
-  for (const a of [ano, ano + 1]) {
-    const locais: [string, string, "ESTADUAL" | "MUNICIPAL", string, string | null, boolean][] = [
-      [`${a}-07-09`, "Revolução Constitucionalista", "ESTADUAL", "SP", null, true],
-      [`${a}-12-19`, "Emancipação Política do Paraná", "ESTADUAL", "PR", null, false],
-      [`${a}-12-08`, "Aniversário de Guarulhos", "MUNICIPAL", "SP", "Guarulhos", false],
-      [`${a}-12-10`, "Aniversário de Londrina", "MUNICIPAL", "PR", "Londrina", false],
-      [`${a}-05-10`, "Aniversário de Maringá", "MUNICIPAL", "PR", "Maringá", false],
-    ];
-    for (const [d, nome, abr, uf, mun, conf] of locais) await db.feriado.create({ data: { data: dia(d), nome, abrangencia: abr, uf, municipio: mun, conferido: conf } });
-  }
 
   // Usuários (todos fictícios). Senha de demonstração única: troque em produção.
   const senha = await hashSenha(SENHA_DEMO);

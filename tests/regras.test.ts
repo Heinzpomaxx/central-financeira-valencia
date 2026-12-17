@@ -1,6 +1,6 @@
 /** Regras puras (sem banco): feriados, boleto, CNAB/OFX, permissões, planilha do SSW, documentos e auditoria. */
 import { describe, it, expect } from "vitest";
-import { pascoa, feriadosNacionais, vencimentoEfetivo, ehDiaUtil, type FeriadoInfo } from "@/lib/feriados";
+import { pascoa, feriadosNacionais, feriadosLocais, vencimentoEfetivo, ehDiaUtil, type FeriadoInfo } from "@/lib/feriados";
 import { lerLinhaDigitavel } from "@/lib/boleto";
 import { lerCnab240, lerOfx, gerarRetornoCnab240, gerarOfx } from "@/lib/integracoes/bancos";
 import { pode, filiaisPermitidas } from "@/lib/permissoes";
@@ -41,6 +41,18 @@ describe("feriados e vencimento efetivo", () => {
     expect(iso(vencimentoEfetivo(d, "POSTERGAR", londrina, fer))).toBe("2026-12-11");
   });
 
+  it("feriados locais conferidos: padroeiro de Londrina é móvel (Páscoa + 68) e 19/12 não é feriado no Paraná", () => {
+    const l26 = feriadosLocais(2026).map((f) => `${iso(f.data)} ${f.municipio ?? f.uf}`);
+    expect(l26).toContain("2026-06-12 Londrina"); // TJPR, Decreto Judiciário 621/2025
+    expect(l26).toContain("2026-12-10 Londrina");
+    expect(l26).toContain("2026-05-10 Maringá");
+    expect(l26).toContain("2026-08-15 Maringá");
+    expect(l26).toContain("2026-12-08 Guarulhos");
+    expect(l26).toContain("2026-07-09 SP");
+    expect(feriadosLocais(2023).some((f) => iso(f.data) === "2023-06-16" && f.municipio === "Londrina")).toBe(true);
+    expect(feriadosLocais(2026).some((f) => iso(f.data).endsWith("-12-19"))).toBe(false);
+  });
+
   it("fim de semana sem feriado", () => {
     expect(iso(vencimentoEfetivo(dia("2026-08-15"), "POSTERGAR", guarulhos, []))).toBe("2026-08-17");
   });
@@ -73,6 +85,33 @@ describe("arquivos bancários", () => {
       ["CFVAAA", "EFETIVADO", 1500.5], ["CFVBBB", "AGENDADO", 99.9], ["CFVCCC", "REJEITADO", 10],
     ]);
     expect(r.movimentos[2].motivo).toMatch(/AG/);
+  });
+  it("códigos do manual Bradesco: 03 é pago, BE continua agendado, BF (excluído) não é pago", () => {
+    const arq = gerarRetornoCnab240("237", [
+      { tipo: "A", codigo: "CFV003", favorecido: "F", valor: 10, data: dia("2026-12-10"), ocorrencia: "03" },
+      { tipo: "A", codigo: "CFVBE0", favorecido: "F", valor: 20, data: dia("2026-12-10"), ocorrencia: "BE" },
+      { tipo: "A", codigo: "CFVBF0", favorecido: "F", valor: 30, data: dia("2026-12-10"), ocorrencia: "BF" },
+      { tipo: "A", codigo: "CFV01H", favorecido: "F", valor: 40, data: dia("2026-12-10"), ocorrencia: "01HF" },
+    ]);
+    const m = lerCnab240(arq).movimentos;
+    expect(m.map((x) => x.situacao)).toEqual(["EFETIVADO", "AGENDADO", "REJEITADO", "REJEITADO"]);
+    expect(m[2].motivo).toMatch(/Exclusão Efetuada/);
+    expect(m[3].motivo).toBe("Insuficiência de Fundos - Débito não Efetuado; Conta Corrente da Empresa com Saldo Insuficiente");
+  });
+  it("lê segmentos O (tributo com código de barras) e N (tributo sem código de barras) nas posições FEBRABAN", () => {
+    const monta = (campos: [number, string][]) => {
+      const l = Array(240).fill(" ");
+      for (const [ini, v] of campos) for (let i = 0; i < v.length; i++) l[ini - 1 + i] = v[i];
+      return l.join("");
+    };
+    const header = monta([[1, "237"], [4, "0000"], [8, "0"]]);
+    const o = monta([[1, "237"], [4, "0001"], [8, "3"], [9, "00001"], [14, "O"], [18, "8".repeat(44)], [62, "SANEPAR"], [92, "10122026"], [100, "11122026"], [108, "000000000012345"], [123, "CFVO01"], [231, "00"]]);
+    const n = monta([[1, "237"], [4, "0001"], [8, "3"], [9, "00002"], [14, "N"], [18, "CFVN01"], [58, "TRANSPORTADORA"], [88, "15122026"], [96, "000000000067890"], [231, "BD"]]);
+    const r = lerCnab240([header, o, n].join("\n"));
+    expect(r.movimentos.map((x) => [x.codigoRef, iso(x.data), x.valor, x.situacao])).toEqual([
+      ["CFVO01", "2026-12-11", 123.45, "EFETIVADO"],
+      ["CFVN01", "2026-12-15", 678.9, "AGENDADO"],
+    ]);
   });
   it("recusa arquivo que não é CNAB 240", () => {
     expect(() => lerCnab240("qualquer coisa\n")).toThrow();

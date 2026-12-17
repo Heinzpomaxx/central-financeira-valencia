@@ -1,6 +1,9 @@
 /**
- * Arquivos bancários: retorno CNAB 240 (padrão FEBRABAN, usado por Bradesco Multipag e Banco Inter)
+ * Arquivos bancários: retorno CNAB 240 (padrão FEBRABAN; layout conferido com o Multipag Bradesco)
  * e extrato OFX. A central apenas LÊ esses arquivos; nunca envia ordens de pagamento ao banco.
+ *
+ * Banco Inter: não achamos manual público de retorno CNAB 240 de pagamentos para a conta PJ. Use o extrato OFX
+ * (ou, no futuro, a API de extrato do Inter, só leitura) e o comprovante para confirmar pagamentos do Inter.
  *
  * Os arquivos de exemplo gerados por `gerarRetornoCnab240` são FICTÍCIOS (para testes e demonstração).
  * Antes de produção, validar com um retorno real de cada banco: cada banco tem particularidades no layout.
@@ -19,10 +22,28 @@ export type MovimentoLido = {
   situacao: "EFETIVADO" | "AGENDADO" | "REJEITADO"; motivo?: string; codigoBarras?: string | null;
 };
 
+/**
+ * Códigos de ocorrência do retorno (posições 231–240, até 5 códigos de 2 caracteres), padrão FEBRABAN.
+ * Textos conforme a "Tabela de ocorrências para o retorno – Multipag" do Bradesco (versão com Pix).
+ * Código não listado aparece como "consultar o manual do banco" e o pagamento NÃO é dado como pago.
+ */
 export const OCORRENCIAS: Record<string, string> = {
-  "00": "Crédito ou débito efetivado",
-  BD: "Inclusão efetuada com sucesso (pagamento agendado)",
+  "00": "Crédito ou Débito Efetivado",
+  "01": "Insuficiência de Fundos - Débito não Efetuado",
+  "02": "Crédito ou Débito Cancelado pelo Pagador/Credor",
+  "03": "Débito Autorizado pela Agência - Efetuado",
+  BD: "Inclusão Efetuada com Sucesso (agendado; será efetivado mediante consulta de saldo)",
+  BE: "Alteração Efetuada com Sucesso (continua agendado)",
+  BF: "Exclusão Efetuada com Sucesso (compromisso excluído; não será pago)",
+  HA: "Lote Não Aceito",
+  HF: "Conta Corrente da Empresa com Saldo Insuficiente",
+  PA: "Pix não efetivado - Tente mais tarde",
+  PB: "Transação interrompida devido a erro no PSP do Recebedor",
 };
+/** Pagamento efetivamente realizado. */
+export const CODIGOS_EFETIVADO = ["00", "03"];
+/** Aceito pelo banco e aguardando a data/saldo: ainda NÃO é pago. */
+export const CODIGOS_AGENDADO = ["BD", "BE"];
 
 function dataDDMMAAAA(s: string): Date | null {
   if (!/^\d{8}$/.test(s) || s === "00000000") return null;
@@ -31,7 +52,10 @@ function dataDDMMAAAA(s: string): Date | null {
 const num = (s: string) => Number(s.trim() || "0") / 100;
 const pos = (l: string, ini: number, fim: number) => l.slice(ini - 1, fim);
 
-/** Lê um retorno CNAB 240 (segmentos A — crédito/TED/Pix, J — boletos, O — tributos/concessionárias). */
+/**
+ * Lê um retorno CNAB 240 (segmentos A — crédito/TED/Pix, J — boletos, O — tributos/concessionárias com código de barras,
+ * N — tributos sem código de barras). Posições conforme o Manual Multipag Bradesco 240 (FEBRABAN).
+ */
 export function lerCnab240(texto: string): { banco: string; movimentos: MovimentoLido[]; avisos: string[] } {
   const linhas = texto.split(/\r?\n/).filter((l) => l.trim());
   const avisos: string[] = [];
@@ -62,15 +86,23 @@ export function lerCnab240(texto: string): { banco: string; movimentos: Moviment
         descricao: `Boleto ${pos(l, 62, 91).trim()}`,
       };
     } else if (seg === "O") {
+      // Tributos/concessionárias com código de barras (44 posições).
       mov = {
-        codigoRef: pos(l, 127, 146).trim() || null, codigoBarras: pos(l, 18, 65).trim(),
-        data: dataDDMMAAAA(pos(l, 104, 111))!, valor: num(pos(l, 112, 126)),
-        descricao: `Tributo/concessionária ${pos(l, 66, 95).trim()}`,
+        codigoRef: pos(l, 123, 142).trim() || null, codigoBarras: pos(l, 18, 61).trim(),
+        data: dataDDMMAAAA(pos(l, 100, 107))!, valor: num(pos(l, 108, 122)),
+        descricao: `Tributo/concessionária ${pos(l, 62, 91).trim()}`,
+      };
+    } else if (seg === "N") {
+      // Tributos sem código de barras (DARF, GPS, GARE etc.).
+      mov = {
+        codigoRef: pos(l, 18, 37).trim() || null,
+        data: dataDDMMAAAA(pos(l, 88, 95))!, valor: num(pos(l, 96, 110)),
+        descricao: `Tributo ${pos(l, 58, 87).trim()}`,
       };
     } else continue;
     if (!mov.data) { avisos.push(`Linha ${i + 1}: data inválida, ignorada.`); continue; }
-    const efetivado = codigos.includes("00");
-    const agendado = !efetivado && codigos.includes("BD");
+    const efetivado = codigos.some((c) => CODIGOS_EFETIVADO.includes(c));
+    const agendado = !efetivado && codigos.some((c) => CODIGOS_AGENDADO.includes(c));
     const situacao = efetivado ? "EFETIVADO" : agendado ? "AGENDADO" : "REJEITADO";
     movimentos.push({
       ...mov, ocorrencia: ocorr, situacao,
