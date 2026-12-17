@@ -25,8 +25,11 @@ export async function salvarFilial(fd: FormData) {
     nome: t(fd, "nome"), uf: t(fd, "uf").toUpperCase().slice(0, 2), municipio: t(fd, "municipio"),
     responsavelPadraoId: t(fd, "responsavelPadraoId") || null, substitutoPadraoId: t(fd, "substitutoPadraoId") || null,
     ativa: id ? fd.get("ativa") === "on" : true,
+    siglasSsw: [...new Set(t(fd, "siglasSsw").toUpperCase().split(/[\s,;]+/).filter(Boolean))],
   };
   if (!dados.nome || dados.uf.length !== 2 || !dados.municipio) volta("filiais", "erro", "Informe nome, UF e município.");
+  const outras = await db.filial.findMany({ where: { empresaId: u.empresaId, ...(id ? { id: { not: id } } : {}), siglasSsw: { hasSome: dados.siglasSsw } }, select: { nome: true, siglasSsw: true } });
+  if (outras.length) volta("filiais", "erro", `Sigla do SSW já usada na filial ${outras[0].nome}.`);
   if (dados.responsavelPadraoId && dados.responsavelPadraoId === dados.substitutoPadraoId) volta("filiais", "erro", "Responsável e substituto precisam ser pessoas diferentes.");
   if (id) {
     const antes = await db.filial.findFirstOrThrow({ where: { id, empresaId: u.empresaId } });

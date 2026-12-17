@@ -49,7 +49,8 @@ export async function semear(agora = new Date()) {
     ["Guarulhos", "SP", "Guarulhos"], ["Londrina", "PR", "Londrina"], ["Maringá", "PR", "Maringá"],
   ] as const;
   const F: Record<string, string> = {};
-  for (const [nome, uf, municipio] of filiaisDef) F[nome] = (await db.filial.create({ data: { empresaId: E, nome, uf, municipio } })).id;
+  const siglas: Record<string, string[]> = { Guarulhos: ["GRU"], Londrina: ["LDA", "LDB"], "Maringá": ["MGA", "MGB"] };
+  for (const [nome, uf, municipio] of filiaisDef) F[nome] = (await db.filial.create({ data: { empresaId: E, nome, uf, municipio, siglasSsw: siglas[nome] ?? [] } })).id;
 
   // Feriados: nacionais calculados e locais conferidos das cidades das filiais (lib/feriados.ts › feriadosLocais)
   await garantirFeriados(db, E, agora);

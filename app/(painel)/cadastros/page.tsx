@@ -54,13 +54,14 @@ async function Filiais({ emp, edita }: { emp: string; edita: boolean }) {
       <Aviso>O responsável padrão recebe as contas novas da filial que chegam sem responsável (do SSW ou de recorrências). Filial sem responsável padrão gera alerta a cada conta órfã.</Aviso>
       <Card sem_padding>
         {edita ? (<>
-          <div className="grid gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:border-marinho-800 dark:bg-marinho-900/60 max-md:hidden md:grid-cols-[1.2fr_0.5fr_1fr_1.4fr_1.4fr_64px_56px_84px]"><span>Filial</span><span>UF</span><span>Município</span><span>Responsável padrão</span><span>Substituto padrão</span><span>Ativa</span><span className="text-right">Contas</span><span /></div>
+          <div className="grid gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:border-marinho-800 dark:bg-marinho-900/60 max-md:hidden md:grid-cols-[1.1fr_0.5fr_1fr_0.9fr_1.3fr_1.3fr_64px_56px_84px]"><span>Filial</span><span>UF</span><span>Município</span><span>Siglas no SSW</span><span>Responsável padrão</span><span>Substituto padrão</span><span>Ativa</span><span className="text-right">Contas</span><span /></div>
           {filiais.map((f) => (
-            <form key={f.id} action={A.salvarFilial} className="grid items-center gap-2 border-b border-slate-100 px-3 py-2 dark:border-marinho-800 md:grid-cols-[1.2fr_0.5fr_1fr_1.4fr_1.4fr_64px_56px_84px]">
+            <form key={f.id} action={A.salvarFilial} className="grid items-center gap-2 border-b border-slate-100 px-3 py-2 dark:border-marinho-800 md:grid-cols-[1.1fr_0.5fr_1fr_0.9fr_1.3fr_1.3fr_64px_56px_84px]">
               <input type="hidden" name="id" value={f.id} />
               <input name="nome" defaultValue={f.nome} className="campo !py-1.5 font-semibold" aria-label="Nome" />
               <input name="uf" defaultValue={f.uf} className="campo !py-1.5" aria-label="UF" maxLength={2} />
               <input name="municipio" defaultValue={f.municipio} className="campo !py-1.5" aria-label="Município" />
+              <input name="siglasSsw" defaultValue={f.siglasSsw.join(", ")} className="campo !py-1.5 uppercase" aria-label="Siglas no SSW" placeholder="ex.: GRU" />
               <select name="responsavelPadraoId" defaultValue={f.responsavelPadraoId ?? ""} className={cx("campo !py-1.5", !f.responsavelPadraoId && "!border-amber-400")} aria-label="Responsável padrão">{opts}</select>
               <select name="substitutoPadraoId" defaultValue={f.substitutoPadraoId ?? ""} className="campo !py-1.5" aria-label="Substituto padrão">{opts}</select>
               <label className="flex items-center gap-1 text-xs"><input type="checkbox" name="ativa" defaultChecked={f.ativa} /> ativa</label>
@@ -70,19 +71,20 @@ async function Filiais({ emp, edita }: { emp: string; edita: boolean }) {
           ))}
         </>) : (
           <div className="overflow-x-auto"><table className="tabela">
-            <thead><tr><th>Filial</th><th>Local</th><th>Responsável padrão</th><th>Substituto padrão</th><th>Ativa</th><th className="text-right">Contas</th></tr></thead>
+            <thead><tr><th>Filial</th><th>Local</th><th>Siglas no SSW</th><th>Responsável padrão</th><th>Substituto padrão</th><th>Ativa</th><th className="text-right">Contas</th></tr></thead>
             <tbody>{filiais.map((f) => (
-              <tr key={f.id}><td className="font-semibold">{f.nome}</td><td>{f.municipio}/{f.uf}</td><td>{f.responsavelPadrao?.nome ?? <Selo tom="ambar">Sem responsável</Selo>}</td><td>{f.substitutoPadrao?.nome ?? "—"}</td><td>{f.ativa ? "Sim" : "Não"}</td><td className="text-right">{f._count.contas}</td></tr>
+              <tr key={f.id}><td className="font-semibold">{f.nome}</td><td>{f.municipio}/{f.uf}</td><td>{f.siglasSsw.join(", ") || "—"}</td><td>{f.responsavelPadrao?.nome ?? <Selo tom="ambar">Sem responsável</Selo>}</td><td>{f.substitutoPadrao?.nome ?? "—"}</td><td>{f.ativa ? "Sim" : "Não"}</td><td className="text-right">{f._count.contas}</td></tr>
             ))}</tbody>
           </table></div>
         )}
       </Card>
       {edita && (
         <Card titulo="Nova filial">
-          <form action={A.salvarFilial} className="grid gap-3 md:grid-cols-[1fr_80px_1fr_1fr_1fr_auto] md:items-end">
+          <form action={A.salvarFilial} className="grid gap-3 md:grid-cols-[1fr_80px_1fr_120px_1fr_1fr_auto] md:items-end">
             <label><span className="rotulo">Nome</span><input name="nome" required className="campo" /></label>
             <label><span className="rotulo">UF</span><input name="uf" required maxLength={2} className="campo" /></label>
             <label><span className="rotulo">Município</span><input name="municipio" required className="campo" /></label>
+            <label><span className="rotulo">Siglas no SSW</span><input name="siglasSsw" className="campo uppercase" placeholder="ex.: CNL" /></label>
             <label><span className="rotulo">Responsável</span><select name="responsavelPadraoId" className="campo">{opts}</select></label>
             <label><span className="rotulo">Substituto</span><select name="substitutoPadraoId" className="campo">{opts}</select></label>
             <Botao>Incluir</Botao>

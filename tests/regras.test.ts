@@ -6,6 +6,8 @@ import { lerCnab240, lerOfx, gerarRetornoCnab240, gerarOfx } from "@/lib/integra
 import { pode, filiaisPermitidas } from "@/lib/permissoes";
 import { mapearCabecalho, interpretarLinhas, lerValor, lerData } from "@/lib/integracoes/ssw";
 import { cnpjValido, cpfValido } from "@/lib/documentos";
+import { decodificar, ehRelatorio677, lerRelatorio677 } from "@/lib/integracoes/ssw677";
+import { arquivo677, item } from "./fixtures/ssw677";
 import { canonico } from "@/lib/auditoria";
 import { dia, iso } from "@/lib/datas";
 
@@ -185,5 +187,30 @@ describe("documentos e auditoria", () => {
   });
   it("JSON canônico não depende da ordem das chaves (o jsonb do PostgreSQL reordena)", () => {
     expect(canonico({ b: 1, a: { d: [1, { z: 1, y: 2 }], c: null } })).toBe(canonico({ a: { c: null, d: [1, { y: 2, z: 1 }] }, b: 1 }));
+  });
+});
+
+describe("relatório 677 do SSW (produtos do contas a pagar)", () => {
+  const buf = arquivo677([
+    item({ sigla: "GRU", numero: "1001", doc: "11.222.333/0001-81", nome: "AÇOUGUE SÃO JOSÉ (FICTÍCIO)", evento: "5203 - LANCHE E REFEICOES", inclusao: "10/12/26", nf: "00000000123", valor: "1.200,50", produto: "CARNE" }),
+    item({ sigla: "GRU", numero: "1001", doc: "11.222.333/0001-81", nome: "AÇOUGUE SÃO JOSÉ (FICTÍCIO)", evento: "5203 - LANCHE E REFEICOES", inclusao: "10/12/26", nf: "00000000123", valor: "99,50", produto: "CARVÃO" }),
+    item({ sigla: "LDA", numero: "1002", doc: "111.111.111-11", nome: "DIVERSOS", evento: "1000 - CHAPA OPERACAO", inclusao: "11/12/26", nf: "00000000456", valor: "120,00" }),
+    item({ sigla: "XYZ", numero: "1003", doc: "", nome: "", evento: "5317 - TARIFAS BANCARIAS", inclusao: "data ruim", nf: "1", valor: "5,00" }),
+  ]);
+  it("lê ISO-8859-1, junta os produtos do mesmo lançamento e entende datas dd/mm/aa", () => {
+    const texto = decodificar(buf);
+    expect(ehRelatorio677(texto)).toBe(true);
+    const r = lerRelatorio677(texto);
+    expect(r.linhasLidas).toBe(4);
+    expect(r.lancamentos).toHaveLength(2);
+    const [a, b] = r.lancamentos;
+    expect(a).toMatchObject({ sigla: "GRU", numero: "1001", valor: 1300, itens: 2, nomeFornecedor: "AÇOUGUE SÃO JOSÉ (FICTÍCIO)", documentoFornecedor: "11222333000181",
+      documentoValido: true, eventoCodigo: "5203", eventoNome: "LANCHE E REFEICOES", notaFiscal: "123" });
+    expect(iso(a.inclusao)).toBe("2026-12-10");
+    expect(b.documentoValido).toBe(false); // 111.111.111-11 "DIVERSOS" é genérico
+    expect(r.rejeitadas).toEqual([{ linha: 6, motivo: "data de inclusão inválida" }]);
+  });
+  it("não confunde a planilha comum com o 677", () => {
+    expect(ehRelatorio677("ID Lançamento;Fornecedor;Valor\n1;X;10")).toBe(false);
   });
 });

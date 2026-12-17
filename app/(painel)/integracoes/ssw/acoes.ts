@@ -4,19 +4,32 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { exigirPermissao } from "@/lib/auth/sessao";
 import { auditar } from "@/lib/auditoria";
-import { lerPlanilha, interpretarLinhas, importarLinhas, sincronizarSimulador } from "@/lib/integracoes/ssw";
+import { lerPlanilha, interpretarLinhas, importarLinhas, sincronizarSimulador, lerData } from "@/lib/integracoes/ssw";
+import { decodificar, ehRelatorio677, importarRelatorio677 } from "@/lib/integracoes/ssw677";
+import { hojeSP, somarDias } from "@/lib/datas";
 
 const volta = (t: "ok" | "erro", m: string): never => redirect(`/integracoes/ssw?${t}=${encodeURIComponent(m)}`);
 
 export async function importarPlanilha(fd: FormData) {
   const u = await exigirPermissao("importar.ssw");
   const f = fd.get("arquivo");
-  if (!(f instanceof File) || f.size === 0) volta("erro", "Escolha a planilha exportada do SSW (.xlsx ou .csv).");
+  if (!(f instanceof File) || f.size === 0) volta("erro", "Escolha a planilha exportada do SSW (.xlsx, .csv ou .sswweb).");
   const arq = f as File;
   if (arq.size > 15 * 1024 * 1024) volta("erro", "Planilha maior que 15 MB.");
+  const conteudo = Buffer.from(await arq.arrayBuffer());
+  const texto = /\.(csv|txt|sswweb)$/i.test(arq.name) ? decodificar(conteudo) : "";
+  if (texto && ehRelatorio677(texto)) {
+    const desde = lerData(String(fd.get("desde") ?? "")) ?? somarDias(hojeSP(new Date()), -7);
+    let r: Awaited<ReturnType<typeof importarRelatorio677>>;
+    try { r = await importarRelatorio677(u.empresaId, u.ator, arq.name, texto, desde); }
+    catch (e) { volta("erro", `Não consegui importar o relatório 677: ${e instanceof Error ? e.message : e}`); }
+    revalidatePath("/", "layout");
+    const semFilial = r!.siglasSemFilial.length ? ` Unidades do SSW sem filial: ${r!.siglasSemFilial.join(", ")}.` : "";
+    redirect(`/integracoes/ssw/lancamentos?ok=${encodeURIComponent(`Relatório 677: ${r!.lancamentos} lançamentos (${r!.novos} novos, ${r!.atualizados} atualizados). ${r!.pendentes} aguardando vencimento, ${r!.vinculados} ligados a contas que já existiam, ${r!.fornecedoresNovos} fornecedores cadastrados.${semFilial}`)}`);
+  }
   let linhas: string[][];
   try {
-    linhas = await lerPlanilha(arq.name, Buffer.from(await arq.arrayBuffer()));
+    linhas = await lerPlanilha(arq.name, conteudo);
   } catch (e) {
     volta("erro", `Não consegui ler a planilha: ${e instanceof Error ? e.message : e}`);
   }

@@ -105,6 +105,7 @@ enum TipoAlerta {
   ROTINA_ATRASADA
   ACESSO_NEGADO
   FERIADOS_NAO_CARREGADOS
+  LANCAMENTO_SSW_PENDENTE
 }
 
 enum Gravidade {
@@ -148,6 +149,7 @@ model Filial {
   uf         String   @db.Char(2)
   municipio  String
   ativa      Boolean  @default(true)
+  siglasSsw  String[] @default([]) // códigos da unidade no SSW (ex.: GRU, LDA, LDB)
   criadoEm   DateTime @default(now())
   responsavelPadraoId String?
   responsavelPadrao   Usuario? @relation("respPadrao", fields: [responsavelPadraoId], references: [id])
@@ -250,6 +252,7 @@ model Categoria {
   grupo           String // ex.: Tributos, Folha, Frota, Ocupação
   tipo            TipoDespesa     @default(VARIAVEL)
   regraDiaNaoUtil RegraDiaNaoUtil @default(ANTECIPAR)
+  eventosSsw      String[]        @default([]) // códigos de evento do SSW classificados nesta categoria (aprendido ao criar contas)
   contas          Conta[]
   recorrencias    Recorrencia[]
   regrasAprovacao RegraAprovacao[]
@@ -316,6 +319,7 @@ model Conta {
   @@unique([empresaId, idSsw])
   @@index([empresaId, vencimentoEfetivo])
   @@index([empresaId, fornecedorId, numeroDocumento])
+  lancamentoSsw     LancamentoSsw?
 }
 
 model Recorrencia {
@@ -567,4 +571,47 @@ model SimuladorSsw {
   id         String  @id @default("singleton")
   ativo      Boolean @default(true)
   forcarFalha Boolean @default(false)
+}
+
+enum SituacaoLancamentoSsw {
+  PENDENTE // lançado no SSW, ainda sem conta (e sem vencimento) na central
+  VINCULADO // virou conta na central
+  IGNORADO // decidido que não precisa de conta (ex.: tarifa debitada automaticamente), com motivo
+  HISTORICO // anterior ao período considerado na importação
+}
+
+/** Lançamento de contas a pagar lido do relatório 677 do SSW (produtos do contas a pagar). Não traz vencimento. */
+model LancamentoSsw {
+  id                  String                @id @default(cuid())
+  empresaId           String
+  sigla               String // unidade no SSW
+  numero              String // NUM_LANCAMENTO
+  filialId            String?
+  documentoFornecedor String // somente dígitos
+  nomeFornecedor      String
+  ufFornecedor        String?
+  cidadeFornecedor    String?
+  eventoCodigo        String
+  eventoNome          String
+  notaFiscal          String?
+  serie               String?
+  modeloDoc           String?
+  chaveNfe            String?
+  emissao             DateTime?             @db.Date
+  entrada             DateTime?             @db.Date
+  inclusao            DateTime              @db.Date
+  valor               Decimal               @db.Decimal(14, 2)
+  itens               Int                   @default(1)
+  situacao            SituacaoLancamentoSsw @default(PENDENTE)
+  contaId             String?               @unique
+  conta               Conta?                @relation(fields: [contaId], references: [id])
+  motivo              String?
+  decididoPorId       String?
+  decididoEm          DateTime?
+  importacaoId        String?
+  criadoEm            DateTime              @default(now())
+  atualizadoEm        DateTime              @updatedAt
+
+  @@unique([empresaId, sigla, numero])
+  @@index([empresaId, situacao])
 }

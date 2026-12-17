@@ -1,4 +1,5 @@
 import { comTrava, type DbLike } from "./db";
+import { verificarLancamentosPendentes } from "./integracoes/ssw677";
 import { diferencaDias, hojeSP, iso, competencia, somarDias, brl, fmtDia, dia } from "./datas";
 import { abrirAlerta, resolverAusentes } from "./dominio/alertas";
 import { criarConta, SITUACOES_ABERTAS, proximaParcela, recalcularVencimentos } from "./dominio/contas";
@@ -222,7 +223,7 @@ export async function garantirFeriados(db: DbLike, empresaId: string, agora: Dat
   }
   const ativos = new Set<string>();
   const naoConferidos = await db.feriado.count({ where: { conferido: false, data: { gte: dia(`${ano}-01-01`) } } });
-  const chave = `fer:${ano}:nao-conferidos`;
+  const chave = `fer:${empresaId}:${ano}:nao-conferidos`;
   if (naoConferidos) {
     ativos.add(chave);
     await abrirAlerta(db, { empresaId, tipo: "FERIADOS_NAO_CARREGADOS", gravidade: "INFO", chave,
@@ -236,7 +237,7 @@ export async function garantirFeriados(db: DbLike, empresaId: string, agora: Dat
   for (const f of filiais) {
     const cidade = `${f.uf}|${normalizarCidade(f.municipio)}`;
     if (comFeriado.has(cidade)) continue;
-    const c = `fer:${ano}:cidade:${cidade}`;
+    const c = `fer:${empresaId}:${ano}:cidade:${cidade}`;
     ativos.add(c);
     await abrirAlerta(db, { empresaId, tipo: "FERIADOS_NAO_CARREGADOS", gravidade: "ATENCAO", chave: c,
       titulo: `Sem feriados municipais de ${f.municipio}/${f.uf} (filial ${f.nome})`,
@@ -257,5 +258,6 @@ export async function rodarDeteccoes(db: DbLike, empresaId: string, agora: Date)
     cadastro: await verificarPendenciasDeCadastro(db, empresaId, agora),
     semConfirmacao: await verificarPagamentosSemConfirmacao(db, empresaId, agora),
     concentracao: await verificarConcentracao(db, empresaId, agora),
+    lancamentosSsw: await verificarLancamentosPendentes(db, empresaId, agora),
   };
 }

@@ -23,11 +23,22 @@ export const NOME_ALERTA: Record<TipoAlerta, string> = {
   ROTINA_ATRASADA: "Rotina automática atrasada",
   ACESSO_NEGADO: "Tentativa de acesso não autorizado",
   FERIADOS_NAO_CARREGADOS: "Feriados não carregados",
+  LANCAMENTO_SSW_PENDENTE: "Lançamento do SSW sem vencimento",
 };
 
-/** Abre um alerta (idempotente pela chave). Se já existe aberto, só atualiza o detalhe. */
-export async function abrirAlerta(db: DbLike, a: NovoAlerta) {
+/**
+ * Abre um alerta (idempotente pela chave). Se já existe aberto, só atualiza o detalhe.
+ * Com `reabrir`, um alerta que o próprio sistema fechou (a condição tinha sumido) volta a abrir quando a condição volta.
+ * Alerta fechado por uma pessoa nunca é reaberto.
+ */
+export async function abrirAlerta(db: DbLike, a: NovoAlerta, opts: { reabrir?: boolean } = {}) {
   const existente = await db.alerta.findUnique({ where: { chave: a.chave } });
+  if (existente && existente.resolvidoEm && opts.reabrir && existente.resolvidoPor === "Sistema") {
+    const alerta = await db.alerta.update({ where: { id: existente.id }, data: {
+      resolvidoEm: null, resolvidoPor: null, resolucao: null, criadoEm: new Date(), titulo: a.titulo, detalhe: a.detalhe, gravidade: a.gravidade,
+    } });
+    return { alerta, novo: true };
+  }
   if (existente) {
     if (!existente.resolvidoEm && existente.detalhe !== a.detalhe) {
       await db.alerta.update({ where: { id: existente.id }, data: { detalhe: a.detalhe, gravidade: a.gravidade } });
