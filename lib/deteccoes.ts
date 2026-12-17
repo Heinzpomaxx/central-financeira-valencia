@@ -1,7 +1,7 @@
 import { comTrava, type DbLike } from "./db";
 import { diferencaDias, hojeSP, iso, competencia, somarDias, brl, fmtDia, dia } from "./datas";
 import { abrirAlerta, resolverAusentes } from "./dominio/alertas";
-import { criarConta, SITUACOES_ABERTAS, proximaParcela } from "./dominio/contas";
+import { criarConta, SITUACOES_ABERTAS, proximaParcela, recalcularVencimentos } from "./dominio/contas";
 import { feriadosNacionais, feriadosLocais, normalizar as normalizarCidade, ehDiaUtil, carregarFeriados } from "./feriados";
 import { SISTEMA } from "./auditoria";
 
@@ -243,6 +243,8 @@ export async function garantirFeriados(db: DbLike, empresaId: string, agora: Dat
       detalhe: `Cadastre em Cadastros > Feriados os feriados municipais de ${f.municipio} para ${ano}. Sem eles, um vencimento em feriado local não é ajustado.` });
   }
   await resolverAusentes(db, empresaId, "FERIADOS_NAO_CARREGADOS", ativos);
+  // Feriado novo pode cair no vencimento de conta já lançada: recalcula o "pagar até" (feriados valem para todas as empresas).
+  if (criados) for (const e of await db.empresa.findMany({ select: { id: true } })) await recalcularVencimentos(db, e.id);
   return criados;
 }
 

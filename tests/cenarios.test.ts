@@ -257,6 +257,15 @@ describe("9b. Feriados das cidades das filiais", () => {
     await garantirFeriados(db, E, agora);
     expect((await db.alerta.findUniqueOrThrow({ where: { chave } })).resolvidoEm).not.toBeNull();
   });
+  it("feriado local carregado depois recalcula o 'pagar até' das contas já lançadas", async () => {
+    const aniv = dia(`${hojeSP(agora).getUTCFullYear() + 1}-12-10`); // aniversário de Londrina do ano que vem
+    await db.feriado.deleteMany({ where: { data: aniv, municipio: "Londrina" } }); // como numa instalação antiga, sem ele
+    const c = await novaConta({ vencimento: aniv, categoria: "Pneus", filial: "Londrina" });
+    if ([0, 6].includes(aniv.getUTCDay())) return; // fim de semana: o feriado não muda nada
+    expect(iso(c.vencimentoEfetivo)).toBe(iso(aniv));
+    await garantirFeriados(db, E, agora);
+    expect(iso((await db.conta.findUniqueOrThrow({ where: { id: c.id } })).vencimentoEfetivo)).not.toBe(iso(aniv));
+  });
 });
 
 describe("10. Interrupção temporária do servidor", () => {
