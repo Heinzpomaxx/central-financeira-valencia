@@ -2,7 +2,7 @@ import { comTrava, type DbLike } from "./db";
 import { diferencaDias, hojeSP, iso, competencia, somarDias, brl, fmtDia, dia } from "./datas";
 import { abrirAlerta, resolverAusentes } from "./dominio/alertas";
 import { criarConta, SITUACOES_ABERTAS, proximaParcela } from "./dominio/contas";
-import { feriadosNacionais, ehDiaUtil, carregarFeriados } from "./feriados";
+import { feriadosNacionais, feriadosLocais, normalizar as normalizarCidade, ehDiaUtil, carregarFeriados } from "./feriados";
 import { SISTEMA } from "./auditoria";
 
 /** Recorrências cadastradas: gera as de valor fixo e vigia as variáveis (ex.: energia). */
@@ -208,15 +208,41 @@ export async function garantirFeriados(db: DbLike, empresaId: string, agora: Dat
       const existe = await db.feriado.findFirst({ where: { data: f.data, abrangencia: f.abrangencia, uf: null, municipio: null } });
       if (!existe) { await db.feriado.create({ data: { data: f.data, nome: f.nome, abrangencia: f.abrangencia } }); criados++; }
     }
+    // Feriados locais já conferidos, só para os estados e cidades onde a empresa tem filial ativa.
+    const filiais = await db.filial.findMany({ where: { empresaId, ativa: true }, select: { uf: true, municipio: true } });
+    const ufs = new Set(filiais.map((f) => f.uf));
+    const cidades = new Set(filiais.map((f) => `${f.uf}|${normalizarCidade(f.municipio)}`));
+    for (const f of feriadosLocais(a)) {
+      const vale = f.abrangencia === "ESTADUAL" ? ufs.has(f.uf!) : cidades.has(`${f.uf}|${normalizarCidade(f.municipio!)}`);
+      if (!vale) continue;
+      const existe = await db.feriado.findFirst({ where: { data: f.data, abrangencia: f.abrangencia, uf: f.uf, municipio: f.municipio ?? null } });
+      if (!existe) { await db.feriado.create({ data: { data: f.data, nome: f.nome, abrangencia: f.abrangencia, uf: f.uf, municipio: f.municipio ?? null, conferido: true } }); criados++; }
+      else if (!existe.conferido) await db.feriado.update({ where: { id: existe.id }, data: { conferido: true, nome: f.nome } });
+    }
   }
+  const ativos = new Set<string>();
   const naoConferidos = await db.feriado.count({ where: { conferido: false, data: { gte: dia(`${ano}-01-01`) } } });
   const chave = `fer:${ano}:nao-conferidos`;
   if (naoConferidos) {
+    ativos.add(chave);
     await abrirAlerta(db, { empresaId, tipo: "FERIADOS_NAO_CARREGADOS", gravidade: "INFO", chave,
       titulo: `${naoConferidos} feriado(s) estadual/municipal aguardando conferência`,
       detalhe: "Confira em Cadastros > Feriados as datas locais das filiais. Feriado local errado muda o vencimento efetivo." });
   }
-  await resolverAusentes(db, empresaId, "FERIADOS_NAO_CARREGADOS", naoConferidos ? new Set([chave]) : new Set());
+  // Cidade de filial sem nenhum feriado municipal no ano: provavelmente filial nova cujos feriados ninguém cadastrou.
+  const filiais = await db.filial.findMany({ where: { empresaId, ativa: true }, select: { nome: true, uf: true, municipio: true } });
+  const municipais = await db.feriado.findMany({ where: { abrangencia: "MUNICIPAL", data: { gte: dia(`${ano}-01-01`), lte: dia(`${ano}-12-31`) } }, select: { uf: true, municipio: true } });
+  const comFeriado = new Set(municipais.map((m) => `${m.uf}|${normalizarCidade(m.municipio)}`));
+  for (const f of filiais) {
+    const cidade = `${f.uf}|${normalizarCidade(f.municipio)}`;
+    if (comFeriado.has(cidade)) continue;
+    const c = `fer:${ano}:cidade:${cidade}`;
+    ativos.add(c);
+    await abrirAlerta(db, { empresaId, tipo: "FERIADOS_NAO_CARREGADOS", gravidade: "ATENCAO", chave: c,
+      titulo: `Sem feriados municipais de ${f.municipio}/${f.uf} (filial ${f.nome})`,
+      detalhe: `Cadastre em Cadastros > Feriados os feriados municipais de ${f.municipio} para ${ano}. Sem eles, um vencimento em feriado local não é ajustado.` });
+  }
+  await resolverAusentes(db, empresaId, "FERIADOS_NAO_CARREGADOS", ativos);
   return criados;
 }
 

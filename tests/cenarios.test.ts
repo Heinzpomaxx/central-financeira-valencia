@@ -9,7 +9,7 @@ import { hojeSP, somarDias, diferencaDias, dia, iso, competencia } from "@/lib/d
 import { criarConta, DuplicidadeSuspeita, programarPagamento, marcarEnviadoAoBanco, registrarExcecao, decidirAprovacao, confirmarPagamentoManual, editarConta, PagamentoEmAndamento } from "@/lib/dominio/contas";
 import { gerarLembretes, entregarPendentes } from "@/lib/notificacoes/motor";
 import { transporteSimulado } from "@/lib/notificacoes/email";
-import { verificarRecorrencias } from "@/lib/deteccoes";
+import { verificarRecorrencias, garantirFeriados } from "@/lib/deteccoes";
 import { sincronizarSimulador, importarLinhas, interpretarLinhas } from "@/lib/integracoes/ssw";
 import { processarArquivoBancario, gerarRetornoCnab240 } from "@/lib/integracoes/bancos";
 import { executar, vigiarRotinas } from "@/lib/rotinas";
@@ -242,6 +242,23 @@ describe("9. Conta que vence em feriado", () => {
   });
 });
 
+describe("9b. Feriados das cidades das filiais", () => {
+  it("carrega os feriados locais conferidos e avisa quando uma filial nova não tem feriado municipal", async () => {
+    const ano = hojeSP(agora).getUTCFullYear();
+    const londrina = await db.feriado.findMany({ where: { municipio: "Londrina", data: { gte: dia(`${ano}-01-01`), lte: dia(`${ano}-12-31`) } } });
+    expect(londrina.length).toBe(2);
+    expect(londrina.every((f) => f.conferido)).toBe(true);
+    expect(await db.feriado.count({ where: { uf: "PR", abrangencia: "ESTADUAL" } })).toBe(0); // 19/12 não é feriado
+    const nova = await db.filial.create({ data: { empresaId: E, nome: "Cascavel (teste)", uf: "PR", municipio: "Cascavel" } });
+    await garantirFeriados(db, E, agora);
+    const chave = `fer:${ano}:cidade:PR|cascavel`;
+    expect((await db.alerta.findUniqueOrThrow({ where: { chave } })).resolvidoEm).toBeNull();
+    await db.filial.update({ where: { id: nova.id }, data: { ativa: false } });
+    await garantirFeriados(db, E, agora);
+    expect((await db.alerta.findUniqueOrThrow({ where: { chave } })).resolvidoEm).not.toBeNull();
+  });
+});
+
 describe("10. Interrupção temporária do servidor", () => {
   it("ao voltar, envia só o aviso mais recente que ficou para trás, sem rajada nem duplicidade", async () => {
     const c = await novaConta({ vencimento: somarDias(hoje, 2) }); // os marcos de 30, 15, 7 e 3 dias "passaram" com o servidor fora
@@ -249,7 +266,10 @@ describe("10. Interrupção temporária do servidor", () => {
     await gerarLembretes(db, E, agora);
     const marcos = (await notifs(c.id)).map((x) => marcoDe(x.chave));
     expect(marcos).toHaveLength(1);
-    expect(["D-3", "D-1", "D-0"]).toContain(marcos[0]);
+    // O marco depende do "pagar até" (vencimento em fim de semana/feriado anda para o dia útil).
+    const d = diferencaDias(c.vencimentoEfetivo, hoje);
+    expect(marcos[0]).toBe(`D-${[0, 1, 3, 7, 15, 30].find((m) => m >= d)}`);
+    expect(d).toBeLessThan(7); // os marcos de 30 e 15 dias ficaram para trás e não foram enviados
   });
   it("rotina parada vira alerta crítico e o alerta fecha quando ela volta a rodar", async () => {
     await executar("lembretes", async () => "ok");

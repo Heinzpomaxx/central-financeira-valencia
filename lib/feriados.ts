@@ -44,6 +44,29 @@ export function feriadosNacionais(ano: number): FeriadoInfo[] {
   ];
 }
 
+/**
+ * Feriados estaduais e municipais conferidos para as cidades das filiais (pesquisa de 17/12/2026).
+ * Fontes: TJPR Decreto Judiciário 621/2025 (feriados municipais das comarcas do PR em 2026),
+ * TJSP/CSM relação de feriados municipais 2026 e Lei estadual SP 9.497/1997.
+ * - Paraná: 19/12 (Emancipação) NÃO é feriado para empresas privadas nem bancos; só ponto facultativo estadual.
+ * - Maringá: a Lei municipal 12.155/2026, que passava o feriado de 10/05 para segunda-feira, está suspensa pelo TJPR.
+ * - Londrina: o padroeiro (Sagrado Coração de Jesus) é data móvel: 68 dias após a Páscoa (sexta-feira).
+ * Cidade nova: cadastre os feriados dela em Cadastros › Feriados (ficam "a conferir" até alguém confirmar).
+ */
+export function feriadosLocais(ano: number): FeriadoInfo[] {
+  const p = pascoa(ano);
+  const est = (md: string, nome: string, uf: string): FeriadoInfo => ({ data: dia(`${ano}-${md}`), nome, abrangencia: "ESTADUAL", uf, municipio: null });
+  const mun = (md: string, nome: string, uf: string, municipio: string): FeriadoInfo => ({ data: dia(`${ano}-${md}`), nome, abrangencia: "MUNICIPAL", uf, municipio });
+  return [
+    est("07-09", "Revolução Constitucionalista de 1932", "SP"),
+    mun("12-08", "Aniversário de Guarulhos e Imaculada Conceição", "SP", "Guarulhos"),
+    { data: somarDias(p, 68), nome: "Sagrado Coração de Jesus (padroeiro de Londrina)", abrangencia: "MUNICIPAL", uf: "PR", municipio: "Londrina" },
+    mun("12-10", "Aniversário de Londrina", "PR", "Londrina"),
+    mun("05-10", "Aniversário de Maringá", "PR", "Maringá"),
+    mun("08-15", "Nossa Senhora da Glória (padroeira de Maringá)", "PR", "Maringá"),
+  ];
+}
+
 export type Local = { uf: string; municipio: string };
 
 export function ehDiaUtil(d: Date, local: Local, feriados: FeriadoInfo[]): boolean {
@@ -67,7 +90,7 @@ export function feriadoDoDia(d: Date, local: Local, feriados: FeriadoInfo[]): Fe
   ));
 }
 
-function normalizar(s?: string | null) {
+export function normalizar(s?: string | null) {
   return (s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
 }
 

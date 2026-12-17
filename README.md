@@ -21,12 +21,26 @@ esteja resolvida.
 | Lembretes, escalonamento, feriados e alertas | **Real** | Rodam no `worker`, mesmo sem ninguém com a central aberta |
 | Importação de planilha exportada do SSW (Excel/CSV) | **Real** | Caminho oficial do MVP. Não duplica, detecta alterações e divergências |
 | Sincronização automática com o SSW | **SIMULADA** | Não encontramos API pública de contas a pagar do SSW. O simulador demonstra o comportamento (inclusive falhas) e vem **desligado** na instalação de produção |
-| Retorno CNAB 240 e extrato OFX (Bradesco e Inter) | **Real** (leitura de arquivo) | Layout FEBRABAN 240, segmentos A, J e O. Confirme os códigos de ocorrência com o manual de cada banco antes de usar em produção |
+| Retorno CNAB 240 (Bradesco) e extrato OFX (Bradesco e Inter) | **Real** (leitura de arquivo) | Layout e códigos de ocorrência conferidos com o manual Multipag 240 do Bradesco (segmentos A, J, N e O). O Inter não publica retorno CNAB de pagamentos para conta PJ: confirme pagamentos do Inter pelo OFX ou comprovante. Teste com um retorno real antes de usar em produção |
 | Gerador de arquivos bancários de teste | **FICTÍCIO** | Só aparece com `DEMO=true` |
 | API bancária (Bradesco/Inter) | Fase 2 | Somente leitura (extrato e comprovantes), depois de contratada com cada banco |
 | E-mail | Real com SMTP; **SIMULADO** sem SMTP | Sem `SMTP_HOST`, os e-mails ficam visíveis em *Saúde do sistema* |
 | WhatsApp e push | Fase 2 | WhatsApp só pela API oficial (Meta Cloud API) |
 | Dados de demonstração | **FICTÍCIOS** | Nenhum fornecedor, CNPJ, pessoa ou valor é real |
+
+### O que o SSW oferece (conferido em 17/12/2026 com o acesso da Valência)
+
+A lista de WebAPIs e webservices do SSW da Valência **não tem nenhum serviço de contas a pagar**:
+
+- *WebApi para realizar consultas gerais* (Consultas Genéricas): só `consultaClientes`, `consultaCep` e `consultaPrazo`.
+  Exige token (`/api/generateToken`) e o programa EDI "ssw2173" cadastrado para o CNPJ. Não serve para despesas.
+- *Envio de Faturas Emitidas / Liquidadas / Canceladas*: são faturas de frete (contas **a receber**), não a pagar.
+- Os demais são rastreamento, coleta, cotação, CT-e, ocorrências, etiquetas e abastecimento.
+
+Por isso a importação de planilha exportada do SSW continua sendo o caminho principal. A listagem de despesas do SSW
+(opção 475, segundo outro projeto que integra com o SSW; confirme no seu menu) é a candidata para gerar essa planilha.
+Se o suporte do SSW liberar uma exportação agendada (arquivo por e-mail ou SFTP), a central pode ler esse arquivo
+automaticamente sem mudar o resto.
 
 ---
 
@@ -80,7 +94,7 @@ Requisitos: um servidor Linux com Docker e Docker Compose, um domínio e um prox
      app npm run setup
    ```
    Isso cria as filiais Guarulhos, Londrina e Maringá, categorias, alçadas padrão (R$ 1 mil analista, R$ 20 mil gestor, R$ 100 mil diretoria) e os
-   feriados nacionais. No primeiro login o sistema exige ativar o 2FA.
+   feriados nacionais, estaduais e municipais já conferidos de Guarulhos, Londrina e Maringá. No primeiro login o sistema exige ativar o 2FA.
 4. Configure o proxy HTTPS apontando para `127.0.0.1:3000`. Exemplo com Caddy:
    ```
    financeiro.suaempresa.com.br {
@@ -91,7 +105,8 @@ Requisitos: um servidor Linux com Docker e Docker Compose, um domínio e um prox
    - *Configurações › Usuários*: cadastre as pessoas e os perfis por filial.
    - *Cadastros › Filiais*: defina responsável e substituto padrão de cada filial. Uma unidade nova (outra cidade)
      entra em *Nova filial*, com UF e município, e passa a valer para feriados, permissões, avisos e relatórios.
-   - *Cadastros › Feriados*: confira os feriados estaduais e municipais de cada cidade.
+   - *Cadastros › Feriados*: os feriados de Guarulhos (SP), Londrina e Maringá (PR) já vêm conferidos (fontes em
+     `lib/feriados.ts`). Para uma cidade nova, cadastre os feriados dela aqui. Eles ficam "a conferir" até alguém confirmar.
    - *Cadastros › Contas recorrentes*: aluguel, energia, água, telefone, folha, tributos.
    - *Integração SSW*: baixe a planilha-modelo e faça a primeira importação.
    - *Saúde do sistema*: confira que todas as rotinas estão "Em dia".
