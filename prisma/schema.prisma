@@ -1,0 +1,570 @@
+// Central Financeira Valência — modelo de dados
+// Todas as tabelas de negócio carregam empresaId (pronto para multiempresa / SaaS).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Perfil {
+  ADMIN
+  DIRETORIA
+  GESTOR
+  ANALISTA
+  ASSISTENTE
+  CONSULTA
+  AUDITOR
+}
+
+// Situação do PROCESSO. Prazo (a vencer / vence hoje / vencida) é calculado, nunca gravado.
+enum SituacaoConta {
+  AGUARDANDO_APROVACAO
+  APROVADA
+  PROGRAMADA
+  AGUARDANDO_CONFIRMACAO
+  PAGA
+  EM_CONTESTACAO
+  CANCELADA
+}
+
+enum Prioridade {
+  BAIXA
+  MEDIA
+  ALTA
+}
+
+enum Criticidade {
+  NORMAL
+  ALTA
+  CRITICA
+}
+
+enum OrigemConta {
+  MANUAL
+  SSW
+  RECORRENCIA
+}
+
+enum RegraDiaNaoUtil {
+  ANTECIPAR
+  POSTERGAR
+  MANTER
+}
+
+enum TipoDespesa {
+  FIXA
+  VARIAVEL
+}
+
+enum SituacaoPagamento {
+  PROGRAMADO
+  ENVIADO_BANCO
+  CONFIRMADO
+  REJEITADO
+  CANCELADO
+}
+
+enum CanalNotificacao {
+  SISTEMA
+  EMAIL
+  WHATSAPP
+  PUSH
+}
+
+enum SituacaoNotificacao {
+  PENDENTE
+  ENVIADA
+  FALHOU
+}
+
+enum AbrangenciaFeriado {
+  NACIONAL
+  ESTADUAL
+  MUNICIPAL
+  BANCARIO
+}
+
+enum TipoAlerta {
+  SSW_FALHA
+  SSW_SEM_IMPORTACAO
+  DUPLICIDADE
+  RECORRENTE_FALTANTE
+  VALOR_FORA_PADRAO
+  SEM_RESPONSAVEL
+  SEM_DOCUMENTO
+  PAGAMENTO_REJEITADO
+  PAGAMENTO_SEM_CONFIRMACAO
+  NOTIFICACAO_FALHOU
+  DADO_BANCARIO_ALTERADO
+  CONCENTRACAO_PAGAMENTOS
+  DIVERGENCIA_VALOR
+  ROTINA_ATRASADA
+  ACESSO_NEGADO
+  FERIADOS_NAO_CARREGADOS
+}
+
+enum Gravidade {
+  INFO
+  ATENCAO
+  CRITICA
+}
+
+model Empresa {
+  id        String   @id @default(cuid())
+  nome      String
+  cnpj      String   @unique
+  criadoEm  DateTime @default(now())
+  filiais   Filial[]
+  usuarios  Usuario[]
+  config    Configuracao?
+}
+
+model Configuracao {
+  id                         String  @id @default(cuid())
+  empresaId                  String  @unique
+  empresa                    Empresa @relation(fields: [empresaId], references: [id])
+  diasLembrete               Int[]   @default([30, 15, 7, 3, 1, 0])
+  escalarSupervisorDiasAtraso Int    @default(1)
+  escalarDiretoriaDiasAtraso Int     @default(3)
+  limiteConferenciaDupla     Decimal @default(5000) @db.Decimal(14, 2)
+  limiteConcentracaoDia      Decimal @default(50000) @db.Decimal(14, 2)
+  horaLimiteImportacaoSsw    Int     @default(10)
+  diasSemDocumentoAlerta     Int     @default(3)
+  diasSemConfirmacaoBanco    Int     @default(2)
+  exigir2faPerfis            Perfil[] @default([ADMIN, DIRETORIA, GESTOR])
+  fatorValorForaPadrao       Decimal @default(1.5) @db.Decimal(5, 2)
+}
+
+model Filial {
+  id         String   @id @default(cuid())
+  empresaId  String
+  empresa    Empresa  @relation(fields: [empresaId], references: [id])
+  nome       String
+  cnpj       String?
+  uf         String   @db.Char(2)
+  municipio  String
+  ativa      Boolean  @default(true)
+  criadoEm   DateTime @default(now())
+  responsavelPadraoId String?
+  responsavelPadrao   Usuario? @relation("respPadrao", fields: [responsavelPadraoId], references: [id])
+  substitutoPadraoId  String?
+  substitutoPadrao    Usuario? @relation("substPadrao", fields: [substitutoPadraoId], references: [id])
+  contas     Conta[]
+  papeis     PapelUsuario[]
+
+  @@unique([empresaId, nome])
+}
+
+model Usuario {
+  id               String    @id @default(cuid())
+  empresaId        String
+  empresa          Empresa   @relation(fields: [empresaId], references: [id])
+  nome             String
+  email            String    @unique
+  telefone         String?
+  senhaHash        String
+  totpSecret       String?
+  totpAtivo        Boolean   @default(false)
+  ativo            Boolean   @default(true)
+  tentativasFalhas Int       @default(0)
+  bloqueadoAte     DateTime?
+  criadoEm         DateTime  @default(now())
+  papeis           PapelUsuario[]
+  sessoes          Sessao[]
+  ausencias        Ausencia[] @relation("ausente")
+  substituicoes    Ausencia[] @relation("substitutoAusencia")
+  contasResp       Conta[]   @relation("responsavel")
+  contasSubst      Conta[]   @relation("substituto")
+  filiaisResp      Filial[]  @relation("respPadrao")
+  filiaisSubst     Filial[]  @relation("substPadrao")
+  notificacoes     Notificacao[]
+}
+
+model PapelUsuario {
+  id        String  @id @default(cuid())
+  usuarioId String
+  usuario   Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  perfil    Perfil
+  filialId  String? // null = todas as filiais
+  filial    Filial? @relation(fields: [filialId], references: [id])
+}
+
+model Sessao {
+  id           String    @id // hash do token
+  usuarioId    String
+  usuario      Usuario   @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  criadaEm     DateTime  @default(now())
+  ultimoUso    DateTime  @default(now())
+  expiraEm     DateTime
+  ip           String?
+  userAgent    String?
+  segundoFator Boolean   @default(false)
+  revogadaEm   DateTime?
+}
+
+model Ausencia {
+  id           String   @id @default(cuid())
+  usuarioId    String
+  usuario      Usuario  @relation("ausente", fields: [usuarioId], references: [id])
+  substitutoId String
+  substituto   Usuario  @relation("substitutoAusencia", fields: [substitutoId], references: [id])
+  inicio       DateTime @db.Date
+  fim          DateTime @db.Date
+  motivo       String
+}
+
+model Fornecedor {
+  id         String   @id @default(cuid())
+  empresaId  String
+  nome       String
+  documento  String // CNPJ ou CPF somente dígitos
+  criadoEm   DateTime @default(now())
+  contas     Conta[]
+  dadosBancarios DadoBancarioFornecedor[]
+  recorrencias   Recorrencia[]
+
+  @@unique([empresaId, documento])
+}
+
+model DadoBancarioFornecedor {
+  id           String     @id @default(cuid())
+  fornecedorId String
+  fornecedor   Fornecedor @relation(fields: [fornecedorId], references: [id])
+  banco        String
+  agencia      String
+  conta        String
+  chavePix     String?
+  origem       String
+  vigenteDesde DateTime   @default(now())
+  ativo        Boolean    @default(true)
+}
+
+model Categoria {
+  id              String          @id @default(cuid())
+  empresaId       String
+  nome            String
+  grupo           String // ex.: Tributos, Folha, Frota, Ocupação
+  tipo            TipoDespesa     @default(VARIAVEL)
+  regraDiaNaoUtil RegraDiaNaoUtil @default(ANTECIPAR)
+  contas          Conta[]
+  recorrencias    Recorrencia[]
+  regrasAprovacao RegraAprovacao[]
+
+  @@unique([empresaId, nome])
+}
+
+model CentroCusto {
+  id        String  @id @default(cuid())
+  empresaId String
+  codigo    String
+  nome      String
+  contas    Conta[]
+
+  @@unique([empresaId, codigo])
+}
+
+model Conta {
+  id                String        @id @default(cuid())
+  empresaId         String
+  filialId          String
+  filial            Filial        @relation(fields: [filialId], references: [id])
+  fornecedorId      String
+  fornecedor        Fornecedor    @relation(fields: [fornecedorId], references: [id])
+  categoriaId       String
+  categoria         Categoria     @relation(fields: [categoriaId], references: [id])
+  centroCustoId     String?
+  centroCusto       CentroCusto?  @relation(fields: [centroCustoId], references: [id])
+  descricao         String
+  numeroDocumento   String?
+  numeroNotaFiscal  String?
+  valor             Decimal       @db.Decimal(14, 2)
+  emissao           DateTime?     @db.Date
+  vencimento        DateTime      @db.Date
+  vencimentoEfetivo DateTime      @db.Date
+  parcela           Int?
+  totalParcelas     Int?
+  linhaDigitavel    String?
+  situacao          SituacaoConta @default(AGUARDANDO_APROVACAO)
+  prioridade        Prioridade    @default(MEDIA)
+  criticidade       Criticidade   @default(NORMAL)
+  responsavelId     String?
+  responsavel       Usuario?      @relation("responsavel", fields: [responsavelId], references: [id])
+  substitutoId      String?
+  substituto        Usuario?      @relation("substituto", fields: [substitutoId], references: [id])
+  origem            OrigemConta   @default(MANUAL)
+  idSsw             String?
+  situacaoSsw       String?
+  recorrenciaId     String?
+  recorrencia       Recorrencia?  @relation(fields: [recorrenciaId], references: [id])
+  competencia       String? // AAAA-MM
+  duplicidadeJustificativa String?
+  criadoPorId       String?
+  criadoEm          DateTime      @default(now())
+  atualizadoEm      DateTime      @updatedAt
+  versao            Int           @default(1)
+  anexos            Anexo[]
+  aprovacoes        Aprovacao[]
+  pagamentos        Pagamento[]
+  notificacoes      Notificacao[]
+  excecoes          Excecao[]
+  alertas           Alerta[]
+
+  @@unique([empresaId, idSsw])
+  @@index([empresaId, vencimentoEfetivo])
+  @@index([empresaId, fornecedorId, numeroDocumento])
+}
+
+model Recorrencia {
+  id             String      @id @default(cuid())
+  empresaId      String
+  descricao      String
+  fornecedorId   String
+  fornecedor     Fornecedor  @relation(fields: [fornecedorId], references: [id])
+  categoriaId    String
+  categoria      Categoria   @relation(fields: [categoriaId], references: [id])
+  filialId       String
+  diaVencimento  Int
+  diaLimiteLancamento Int // até que dia do mês a conta deve estar lançada
+  valorEsperado  Decimal     @db.Decimal(14, 2)
+  gerarAutomatico Boolean    @default(false) // true = valor fixo (aluguel); false = só vigia (energia)
+  ativa          Boolean     @default(true)
+  contas         Conta[]
+}
+
+model Anexo {
+  id         String   @id @default(cuid())
+  contaId    String
+  conta      Conta    @relation(fields: [contaId], references: [id], onDelete: Cascade)
+  tipo       String // BOLETO, NOTA_FISCAL, COMPROVANTE, OUTRO
+  nomeArquivo String
+  mime       String
+  tamanho    Int
+  sha256     String
+  caminho    String
+  enviadoPor String
+  criadoEm   DateTime @default(now())
+
+  @@index([sha256])
+}
+
+model RegraAprovacao {
+  id           String     @id @default(cuid())
+  empresaId    String
+  nome         String
+  valorMinimo  Decimal    @db.Decimal(14, 2)
+  categoriaId  String?
+  categoria    Categoria? @relation(fields: [categoriaId], references: [id])
+  filialId     String?
+  nivel        Int // 1, 2, 3 (ordem)
+  perfilMinimo Perfil
+  ativa        Boolean    @default(true)
+}
+
+model Aprovacao {
+  id         String   @id @default(cuid())
+  contaId    String
+  conta      Conta    @relation(fields: [contaId], references: [id], onDelete: Cascade)
+  nivel      Int
+  regraNome  String
+  perfilMinimo Perfil
+  decisao    String? // APROVADA, RECUSADA
+  usuarioId  String?
+  comentario String?
+  decididaEm DateTime?
+  criadoEm   DateTime @default(now())
+}
+
+model Pagamento {
+  id             String            @id @default(cuid())
+  contaId        String
+  conta          Conta             @relation(fields: [contaId], references: [id], onDelete: Cascade)
+  codigo         String            @unique // "seu número" enviado ao banco
+  banco          String
+  dataProgramada DateTime          @db.Date
+  valorProgramado Decimal          @db.Decimal(14, 2)
+  situacao       SituacaoPagamento @default(PROGRAMADO)
+  dataEfetiva    DateTime?         @db.Date
+  valorPago      Decimal?          @db.Decimal(14, 2)
+  juros          Decimal?          @db.Decimal(14, 2)
+  multa          Decimal?          @db.Decimal(14, 2)
+  motivoRejeicao String?
+  evidencia      String? // CNAB, OFX, COMPROVANTE, API
+  movimentoId    String?           @unique
+  movimento      MovimentoBancario? @relation(fields: [movimentoId], references: [id])
+  conferidoPorId String? // segunda pessoa
+  confirmadoPorId String?
+  criadoPorId    String
+  criadoEm       DateTime          @default(now())
+  atualizadoEm   DateTime          @updatedAt
+}
+
+model ArquivoBancario {
+  id         String   @id @default(cuid())
+  empresaId  String
+  tipo       String // CNAB240, OFX
+  banco      String
+  nome       String
+  sha256     String
+  enviadoPor String
+  criadoEm   DateTime @default(now())
+  resumo     Json
+  movimentos MovimentoBancario[]
+
+  @@unique([empresaId, sha256])
+}
+
+model MovimentoBancario {
+  id          String   @id @default(cuid())
+  empresaId   String
+  arquivoId   String
+  arquivo     ArquivoBancario @relation(fields: [arquivoId], references: [id])
+  banco       String
+  data        DateTime @db.Date
+  valor       Decimal  @db.Decimal(14, 2)
+  descricao   String
+  codigoRef   String? // seu número / nosso número / código de barras
+  ocorrencia  String? // código CNAB
+  situacao    String // EFETIVADO, AGENDADO, REJEITADO
+  conciliado  Boolean  @default(false)
+  pagamento   Pagamento?
+}
+
+model Importacao {
+  id            String   @id @default(cuid())
+  empresaId     String
+  origem        String // SSW_PLANILHA, SSW_SIMULADOR
+  arquivo       String?
+  usuarioId     String?
+  iniciadaEm    DateTime @default(now())
+  finalizadaEm  DateTime?
+  sucesso       Boolean  @default(false)
+  erro          String?
+  novas         Int      @default(0)
+  alteradas     Int      @default(0)
+  inalteradas   Int      @default(0)
+  rejeitadas    Int      @default(0)
+  divergencias  DivergenciaImportacao[]
+}
+
+model DivergenciaImportacao {
+  id           String     @id @default(cuid())
+  importacaoId String
+  importacao   Importacao @relation(fields: [importacaoId], references: [id], onDelete: Cascade)
+  linha        Int?
+  idSsw        String?
+  tipo         String // ALTERADA, REJEITADA, SUSPEITA_DUPLICIDADE, CONFLITO_PAGA
+  detalhe      String
+}
+
+model Feriado {
+  id          String             @id @default(cuid())
+  data        DateTime           @db.Date
+  nome        String
+  abrangencia AbrangenciaFeriado
+  uf          String?            @db.Char(2)
+  municipio   String?
+  conferido   Boolean            @default(true)
+
+  @@unique([data, abrangencia, uf, municipio])
+}
+
+model Notificacao {
+  id          String              @id @default(cuid())
+  empresaId   String
+  usuarioId   String
+  usuario     Usuario             @relation(fields: [usuarioId], references: [id])
+  contaId     String?
+  conta       Conta?              @relation(fields: [contaId], references: [id], onDelete: Cascade)
+  alertaId    String?
+  chave       String // idempotência: conta + marco + nível + canal + usuário
+  canal       CanalNotificacao
+  nivel       Int                 @default(1) // 1 responsável, 2 supervisor, 3 diretoria
+  titulo      String
+  mensagem    String
+  situacao    SituacaoNotificacao @default(PENDENTE)
+  tentativas  Int                 @default(0)
+  proximaTentativa DateTime?
+  ultimoErro  String?
+  enviadaEm   DateTime?
+  lidaEm      DateTime?
+  cienciaEm   DateTime?
+  criadoEm    DateTime            @default(now())
+
+  @@unique([chave])
+  @@index([usuarioId, lidaEm])
+}
+
+model EmailSimulado {
+  id        String   @id @default(cuid())
+  para      String
+  assunto   String
+  corpo     String
+  criadoEm  DateTime @default(now())
+}
+
+model Excecao {
+  id            String   @id @default(cuid())
+  contaId       String
+  conta         Conta    @relation(fields: [contaId], references: [id], onDelete: Cascade)
+  motivo        String
+  solicitadaPor String
+  autorizadaPor String
+  criadoEm      DateTime @default(now())
+  ativa         Boolean  @default(true)
+}
+
+model Alerta {
+  id          String     @id @default(cuid())
+  empresaId   String
+  tipo        TipoAlerta
+  gravidade   Gravidade
+  titulo      String
+  detalhe     String
+  chave       String     @unique // evita repetir o mesmo alerta
+  contaId     String?
+  conta       Conta?     @relation(fields: [contaId], references: [id], onDelete: Cascade)
+  filialId    String?
+  criadoEm    DateTime   @default(now())
+  resolvidoEm DateTime?
+  resolvidoPor String?
+  resolucao   String?
+}
+
+model Auditoria {
+  id         BigInt   @id @default(autoincrement())
+  empresaId  String?
+  usuarioId  String?
+  usuarioNome String?
+  acao       String
+  entidade   String
+  entidadeId String?
+  antes      Json?
+  depois     Json?
+  ip         String?
+  criadoEm   DateTime @default(now())
+  hashAnterior String
+  hash       String
+
+  @@index([entidade, entidadeId])
+}
+
+model ExecucaoRotina {
+  id        String    @id @default(cuid())
+  rotina    String
+  inicio    DateTime  @default(now())
+  fim       DateTime?
+  sucesso   Boolean?
+  detalhe   String?
+
+  @@index([rotina, inicio])
+}
+
+model SimuladorSsw {
+  id         String  @id @default("singleton")
+  ativo      Boolean @default(true)
+  forcarFalha Boolean @default(false)
+}

@@ -1,0 +1,61 @@
+@import "tailwindcss";
+@import "@fontsource/barlow-condensed/500.css";
+@import "@fontsource/barlow-condensed/600.css";
+@import "@fontsource/barlow-condensed/700.css";
+@import "@fontsource/nunito-sans/400.css";
+@import "@fontsource/nunito-sans/600.css";
+@import "@fontsource/nunito-sans/700.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Nunito Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Barlow Condensed", "Nunito Sans", ui-sans-serif, sans-serif;
+
+  --color-marinho-50: #eef2fb;
+  --color-marinho-100: #d9e1f4;
+  --color-marinho-200: #b3c2e8;
+  --color-marinho-300: #8098d4;
+  --color-marinho-400: #4f6dba;
+  --color-marinho-500: #2f4f9b;
+  --color-marinho-600: #233f85;
+  --color-marinho-700: #1a3272;
+  --color-marinho-800: #142758;
+  --color-marinho-900: #0e1c40;
+  --color-marinho-950: #08112a;
+
+  --color-verde-50: #f2faeb;
+  --color-verde-100: #e1f3d1;
+  --color-verde-200: #c3e6a3;
+  --color-verde-300: #9fd56f;
+  --color-verde-400: #84c94b;
+  --color-verde-500: #6abf2e;
+  --color-verde-600: #539a22;
+  --color-verde-700: #40761c;
+  --color-verde-800: #335d19;
+  --color-verde-900: #2b4e18;
+}
+
+:root { color-scheme: light; }
+.dark { color-scheme: dark; }
+
+html, body { height: 100%; }
+body { @apply bg-slate-50 text-slate-800 antialiased dark:bg-marinho-950 dark:text-slate-200; font-family: var(--font-sans); }
+h1, h2, h3, .titulo { font-family: var(--font-display); letter-spacing: 0.01em; }
+.num { font-family: var(--font-display); font-variant-numeric: tabular-nums; }
+
+@layer components {
+/* tabela padrão */
+.tabela { @apply w-full text-sm; }
+.tabela th { @apply px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-marinho-900/60 border-b border-slate-200 dark:border-marinho-800 whitespace-nowrap; }
+.tabela td { @apply px-3 py-2.5 border-b border-slate-100 dark:border-marinho-800/70 align-middle; }
+.tabela tbody tr:hover td { @apply bg-marinho-50/60 dark:bg-marinho-900/40; }
+
+.campo { @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm outline-none transition focus:border-marinho-500 focus:ring-2 focus:ring-marinho-500/20 dark:border-marinho-700 dark:bg-marinho-900 dark:text-slate-100; }
+.rotulo { @apply mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400; }
+}
+
+@media print {
+  .no-print { display: none !important; }
+  body { background: white; }
+}
