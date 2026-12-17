@@ -24,6 +24,9 @@ import { lerValor } from "./ssw";
 
 export const TITULO_677 = "CONSULTA DE PRODUTOS DO CONTAS A PAGAR";
 
+/** Identificador da conta criada a partir de um lançamento: unidade + número (o número sozinho pode repetir entre unidades). */
+export const idSswDoLancamento = (sigla: string, numero: string) => `${sigla}-${numero}`;
+
 /** UTF-8 quando o arquivo é UTF-8 válido; senão ISO-8859-1 (o que o SSW exporta). */
 export function decodificar(conteudo: Buffer): string {
   const utf8 = conteudo.toString("utf8");
@@ -158,7 +161,9 @@ export async function importarRelatorio677(
           where: {
             empresaId, situacao: { not: "CANCELADA" }, lancamentoSsw: null,
             OR: [
-              { idSsw: l.numero },
+              { idSsw: idSswDoLancamento(l.sigla, l.numero) },
+              // Número sozinho (planilha comum do SSW) só vale se a conta for da mesma filial da unidade.
+              ...(filialId ? [{ idSsw: l.numero, filialId }] : []),
               ...(fornecedorId && l.notaFiscal ? [{ fornecedorId, OR: [{ numeroNotaFiscal: l.notaFiscal }, { numeroDocumento: l.notaFiscal }] }] : []),
             ],
           },
@@ -214,13 +219,14 @@ export async function verificarLancamentosPendentes(db: DbLike, empresaId: strin
     where: { empresaId, situacao: "PENDENTE", inclusao: { lte: somarDias(hoje, -dias) } },
     select: { inclusao: true, valor: true },
   });
-  const chave = "ssw677:pendentes";
+  const chave = `ssw677:pendentes:${empresaId}`;
   if (parados.length) {
     const maisAntigo = parados.reduce((a, p) => (p.inclusao < a ? p.inclusao : a), parados[0].inclusao);
     const total = parados.reduce((s, p) => s + Number(p.valor), 0);
     await abrirAlerta(db, { empresaId, tipo: "LANCAMENTO_SSW_PENDENTE", gravidade: diferencaDias(hoje, maisAntigo) > 10 ? "CRITICA" : "ATENCAO", chave,
       titulo: `${parados.length} lançamento(s) do SSW sem vencimento na central`,
-      detalhe: `Somam ${brl(total)}. O mais antigo foi lançado no SSW há ${diferencaDias(hoje, maisAntigo)} dias. Abra Integração SSW › Lançamentos e informe o vencimento (ou registre por que não precisa de conta).` });
+      detalhe: `Somam ${brl(total)}. O mais antigo foi lançado no SSW há ${diferencaDias(hoje, maisAntigo)} dias. Abra Integração SSW › Lançamentos e informe o vencimento (ou registre por que não precisa de conta).` },
+      { reabrir: true });
   }
   await resolverAusentes(db, empresaId, "LANCAMENTO_SSW_PENDENTE", parados.length ? new Set([chave]) : new Set());
   return parados.length;
@@ -268,7 +274,7 @@ export async function criarContaDoLancamento(db: DbLike, ator: Ator, lancamentoI
       descricao: d.descricao?.trim() || `${l.eventoNome} — ${nome}`,
       numeroDocumento: l.notaFiscal, numeroNotaFiscal: l.notaFiscal, emissao: l.emissao,
       valor: d.valor && d.valor > 0 ? d.valor : Number(l.valor), vencimento: d.vencimento,
-      origem: "SSW", idSsw: l.numero, situacaoSsw: `Lançamento ${l.sigla} ${l.numero}`,
+      origem: "SSW", idSsw: idSswDoLancamento(l.sigla, l.numero), situacaoSsw: `Lançamento ${l.sigla} ${l.numero}`,
     }, { justificativaDuplicidade: d.justificativaDuplicidade ?? null });
 
     // Aprende a categoria do evento do SSW para sugerir da próxima vez.

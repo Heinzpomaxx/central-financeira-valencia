@@ -253,7 +253,7 @@ describe("9b. Feriados das cidades das filiais", () => {
     expect(await db.feriado.count({ where: { uf: "PR", abrangencia: "ESTADUAL" } })).toBe(0); // 19/12 não é feriado
     const nova = await db.filial.create({ data: { empresaId: E, nome: "Cascavel (teste)", uf: "PR", municipio: "Cascavel" } });
     await garantirFeriados(db, E, agora);
-    const chave = `fer:${ano}:cidade:PR|cascavel`;
+    const chave = `fer:${E}:${ano}:cidade:PR|cascavel`;
     expect((await db.alerta.findUniqueOrThrow({ where: { chave } })).resolvidoEm).toBeNull();
     await db.filial.update({ where: { id: nova.id }, data: { ativa: false } });
     await garantirFeriados(db, E, agora);
@@ -404,7 +404,7 @@ describe("Relatório 677 do SSW", () => {
     expect(await db.fornecedor.count({ where: { empresaId: E, documento: "11444777000161" } })).toBe(1); // cadastrado sem dados bancários
     const sit = Object.fromEntries((await db.lancamentoSsw.findMany({ where: { numero: { startsWith: "6770" } } })).map((l) => [l.numero, l.situacao]));
     expect(sit).toEqual({ "677001": "PENDENTE", "677002": "PENDENTE", "677003": "PENDENTE", "677004": "HISTORICO", "677005": "VINCULADO" });
-    expect(await db.conta.count({ where: { idSsw: { startsWith: "6770" } } })).toBe(0);
+    expect(await db.conta.count({ where: { idSsw: { contains: "6770" } } })).toBe(0);
     const div = await db.divergenciaImportacao.findMany({ where: { importacaoId: r.importacaoId } });
     expect(div.map((d) => d.tipo).sort()).toEqual(["FORNECEDOR_GENERICO", "UNIDADE_SEM_FILIAL"]);
   });
@@ -419,7 +419,7 @@ describe("Relatório 677 do SSW", () => {
     const l = await db.lancamentoSsw.findFirstOrThrow({ where: { numero: "677001" } });
     const venc = somarDias(hoje, 12);
     const c = await criarContaDoLancamento(db, ator("Marcos"), l.id, { vencimento: venc, categoriaId: CAT["Manutenção de veículos"] });
-    expect(c).toMatchObject({ idSsw: "677001", numeroNotaFiscal: "7001", origem: "SSW", filialId: F.Guarulhos });
+    expect(c).toMatchObject({ idSsw: "GRU-677001", numeroNotaFiscal: "7001", origem: "SSW", filialId: F.Guarulhos });
     expect(Number(c.valor)).toBe(2450);
     expect(c.situacao).toBe("AGUARDANDO_APROVACAO"); // acima de R$ 1.000: segue as alçadas
     expect((await db.lancamentoSsw.findUniqueOrThrow({ where: { id: l.id } })).situacao).toBe("VINCULADO");
@@ -445,11 +445,26 @@ describe("Relatório 677 do SSW", () => {
     expect((await db.lancamentoSsw.findUniqueOrThrow({ where: { id: l.id } })).situacao).toBe("PENDENTE");
   });
 
-  it("lançamento parado na fila vira alerta, que fecha quando a fila esvazia", async () => {
+  it("lançamento parado na fila vira alerta, que fecha quando a fila esvazia e reabre se ela voltar a atrasar", async () => {
+    const chave = `ssw677:pendentes:${E}`;
     expect(await verificarLancamentosPendentes(db, E, agora, 0)).toBeGreaterThan(0);
-    expect((await db.alerta.findUniqueOrThrow({ where: { chave: "ssw677:pendentes" } })).resolvidoEm).toBeNull();
-    for (const l of await db.lancamentoSsw.findMany({ where: { empresaId: E, situacao: "PENDENTE" } })) await ignorarLancamento(db, ator("Juliana"), l.id, "Teste: limpar a fila");
+    expect((await db.alerta.findUniqueOrThrow({ where: { chave } })).resolvidoEm).toBeNull();
+    const pendentes = await db.lancamentoSsw.findMany({ where: { empresaId: E, situacao: "PENDENTE" } });
+    for (const l of pendentes) await ignorarLancamento(db, ator("Juliana"), l.id, "Teste: limpar a fila");
     expect(await verificarLancamentosPendentes(db, E, agora, 0)).toBe(0);
-    expect((await db.alerta.findUniqueOrThrow({ where: { chave: "ssw677:pendentes" } })).resolvidoEm).not.toBeNull();
+    expect((await db.alerta.findUniqueOrThrow({ where: { chave } })).resolvidoEm).not.toBeNull();
+    await reabrirLancamento(db, ator("Juliana"), pendentes[0].id);
+    expect(await verificarLancamentosPendentes(db, E, agora, 0)).toBe(1);
+    expect((await db.alerta.findUniqueOrThrow({ where: { chave } })).resolvidoEm).toBeNull();
+  });
+
+  it("número do SSW sozinho só liga a conta da mesma filial da unidade", async () => {
+    // Conta da planilha comum com o número 677100 em Londrina; o lançamento 677100 é da unidade GRU (Guarulhos).
+    await criarConta(db, ator("Marcos"), { empresaId: E, filialId: F.Londrina, fornecedorId: FORN, categoriaId: CAT["Pedágio"], descricao: "Outra unidade",
+      valor: 77, vencimento: somarDias(hoje, 9), idSsw: "677100", origem: "SSW" }, { ignorarDuplicidade: true });
+    const texto = decodificar(arquivo677([item({ sigla: "GRU", numero: "677100", doc: "11.444.777/0001-61", nome: "OFICINA DIESEL (FICTÍCIO)", evento: "5409 - MANUTENCAO DE FROTA", inclusao: ddmmaa(somarDias(hoje, -1)), nf: "0000007100", valor: "77,00" })]));
+    const r3 = await importarRelatorio677(E, ator("Juliana"), "677-outra.sswweb", texto, somarDias(hoje, -30));
+    expect(r3.vinculados).toBe(0);
+    expect((await db.lancamentoSsw.findFirstOrThrow({ where: { numero: "677100" } })).situacao).toBe("PENDENTE");
   });
 });
