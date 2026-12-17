@@ -26,18 +26,19 @@ export default async function LancamentosSsw({ searchParams }: { searchParams: P
   const permitidas = filiaisPermitidas(u.papeis);
   const termo = sp.q?.trim();
   const where = filtroLancamentos({ empresaId: u.empresaId, situacao: aba, filiais: permitidas, sigla: sp.sigla, termo });
-  const [itens, total, porAba, siglas, filiais, categorias] = await Promise.all([
+  const [itens, total, porAba, siglas, filiais, categorias, semFilial] = await Promise.all([
     db.lancamentoSsw.findMany({ where, orderBy: aba === "PENDENTE" ? [{ inclusao: "asc" }, { numero: "asc" }] : [{ inclusao: "desc" }], take: POR_PAGINA, skip: (pagina - 1) * POR_PAGINA }),
     db.lancamentoSsw.count({ where }),
     db.lancamentoSsw.groupBy({ by: ["situacao"], where: { empresaId: u.empresaId }, _count: true }),
     db.lancamentoSsw.groupBy({ by: ["sigla"], where: { empresaId: u.empresaId }, _count: true, orderBy: { sigla: "asc" } }),
-    db.filial.findMany({ where: { empresaId: u.empresaId, ativa: true }, orderBy: { nome: "asc" } }),
+    db.filial.findMany({ where: { empresaId: u.empresaId, ativa: true }, orderBy: { nome: "asc" }, include: { empresaGrupo: { select: { nome: true } } } }),
     db.categoria.findMany({ where: { empresaId: u.empresaId }, orderBy: { nome: "asc" } }),
+    db.lancamentoSsw.groupBy({ by: ["sigla", "cnpjFilial"], where: { empresaId: u.empresaId, filialId: null, situacao: { not: "VINCULADO" } }, _count: true, orderBy: { sigla: "asc" } }),
   ]);
   const contaIds = itens.map((i) => i.contaId).filter((x): x is string => !!x);
   const contas = new Map((await db.conta.findMany({ where: { id: { in: contaIds } }, select: { id: true, vencimento: true, situacao: true } })).map((c) => [c.id, c]));
   const nomeFilial = new Map(filiais.map((f) => [f.id, f.nome]));
-  const semFilial = siglas.filter((s) => !filiais.some((f) => f.siglasSsw.includes(s.sigla)));
+  const gruposFilial = [...new Set(filiais.map((f) => f.empresaGrupo.nome))].map((g) => ({ nome: g, filiais: filiais.filter((f) => f.empresaGrupo.nome === g) }));
   const contagem = (s: string) => porAba.find((p) => p.situacao === s)?._count ?? 0;
   const hoje = hojeSP(new Date());
   const qs = (mud: Record<string, string | undefined>) => {
@@ -54,8 +55,8 @@ export default async function LancamentosSsw({ searchParams }: { searchParams: P
       <Flash sp={sp} />
       {semFilial.length > 0 && (
         <Aviso tom="ambar" titulo="Unidades do SSW sem filial">
-          {semFilial.map((s) => `${s.sigla} (${s._count})`).join(", ")}. Diga em <Link href="/cadastros?aba=filiais" className="font-semibold underline">Cadastros › Filiais</Link> a
-          qual filial cada sigla pertence. Até lá, ao criar a conta você escolhe a filial.
+          {semFilial.map((s) => `${s.sigla}${s.cnpjFilial ? ` (CNPJ ${formatarDocumento(s.cnpjFilial)})` : ""}: ${s._count}`).join(" · ")}. Diga em <Link href="/cadastros?aba=filiais" className="font-semibold underline">Cadastros › Filiais</Link> a
+          qual filial cada sigla pertence, ou cadastre o CNPJ do estabelecimento na filial. Os lançamentos que ainda não viraram conta são religados na hora. Até lá, ao criar a conta você escolhe a filial.
         </Aviso>
       )}
       <nav className="my-4 flex flex-wrap gap-1 border-b border-slate-200 dark:border-marinho-800">
@@ -118,7 +119,7 @@ export default async function LancamentosSsw({ searchParams }: { searchParams: P
                       <select name="categoriaId" required defaultValue={sugerida?.id ?? ""} className="campo"><option value="" disabled>Escolha…</option>{categorias.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></label>
                     <label><span className="rotulo">Valor</span><input name="valor" defaultValue={Number(l.valor).toFixed(2).replace(".", ",")} className="campo tabular-nums" /></label>
                     {!l.filialId
-                      ? <label><span className="rotulo">Filial</span><select name="filialId" required defaultValue="" className="campo"><option value="" disabled>Escolha…</option>{filiais.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}</select></label>
+                      ? <label><span className="rotulo">Filial</span><select name="filialId" required defaultValue="" className="campo"><option value="" disabled>Escolha…</option>{gruposFilial.map((g) => <optgroup key={g.nome} label={g.nome}>{g.filiais.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}</optgroup>)}</select></label>
                       : <label><span className="rotulo">Descrição (opcional)</span><input name="descricao" placeholder={`${l.eventoNome} — ${l.nomeFornecedor}`} className="campo" /></label>}
                     {generico && <>
                       <label><span className="rotulo">CNPJ/CPF do fornecedor</span><input name="documento" required className="campo" /></label>

@@ -5,6 +5,7 @@ import { pode } from "@/lib/permissoes";
 import { Cabecalho, Card, Botao, Flash, Selo, Vazio, Aviso, cx } from "@/components/ui";
 import { brl, fmtDia, hojeSP, iso, dia } from "@/lib/datas";
 import { formatarDocumento } from "@/lib/documentos";
+import { cnpjSugeridoPeloSsw } from "@/lib/dominio/filiais";
 import * as A from "./acoes";
 
 export const metadata = { title: "Cadastros" };
@@ -44,47 +45,106 @@ async function usuariosAtivos(emp: string) {
 }
 
 async function Filiais({ emp, edita }: { emp: string; edita: boolean }) {
-  const [filiais, usuarios] = await Promise.all([
-    db.filial.findMany({ where: { empresaId: emp }, orderBy: { nome: "asc" }, include: { responsavelPadrao: true, substitutoPadrao: true, _count: { select: { contas: true } } } }),
+  const [grupos, usuarios] = await Promise.all([
+    db.empresaGrupo.findMany({ where: { empresaId: emp }, orderBy: { criadoEm: "asc" }, include: {
+      filiais: { orderBy: { nome: "asc" }, include: { responsavelPadrao: true, substitutoPadrao: true, _count: { select: { contas: true } } } },
+    } }),
     usuariosAtivos(emp),
   ]);
+  // CNPJ que o relatório 677 informa para as siglas de cada filial ainda sem CNPJ (sugestão; só grava se alguém clicar)
+  const sugestoes = new Map<string, string>();
+  if (edita) for (const g of grupos) for (const f of g.filiais) {
+    if (f.cnpj || !f.siglasSsw.length) continue;
+    const c = await cnpjSugeridoPeloSsw(db, emp, f.siglasSsw);
+    if (c) sugestoes.set(f.id, c);
+  }
   const opts = <><option value="">— ninguém —</option>{usuarios.map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}</>;
+  const optsGrupo = grupos.map((g) => <option key={g.id} value={g.id}>{g.nome}</option>);
+  const ROT = "mb-0.5 block text-[11px] font-semibold uppercase tracking-wide text-slate-500";
   return (
     <div className="space-y-4">
-      <Aviso>O responsável padrão recebe as contas novas da filial que chegam sem responsável (do SSW ou de recorrências). Filial sem responsável padrão gera alerta a cada conta órfã.</Aviso>
-      <Card sem_padding>
+      <Aviso>Cada filial é um estabelecimento (um CNPJ) de uma empresa do grupo. No SSW o mesmo CNPJ pode ter várias siglas (matriz, filial, frota): coloque todas na mesma filial. A importação do relatório 677 liga o lançamento à filial pelo CNPJ do estabelecimento e, se a filial não tiver CNPJ, pela sigla. O responsável padrão recebe as contas novas da filial que chegam sem responsável.</Aviso>
+
+      <Card titulo="Empresas do grupo" sem_padding>
         {edita ? (<>
-          <div className="grid gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:border-marinho-800 dark:bg-marinho-900/60 max-md:hidden md:grid-cols-[1.1fr_0.5fr_1fr_0.9fr_1.3fr_1.3fr_64px_56px_84px]"><span>Filial</span><span>UF</span><span>Município</span><span>Siglas no SSW</span><span>Responsável padrão</span><span>Substituto padrão</span><span>Ativa</span><span className="text-right">Contas</span><span /></div>
-          {filiais.map((f) => (
-            <form key={f.id} action={A.salvarFilial} className="grid items-center gap-2 border-b border-slate-100 px-3 py-2 dark:border-marinho-800 md:grid-cols-[1.1fr_0.5fr_1fr_0.9fr_1.3fr_1.3fr_64px_56px_84px]">
-              <input type="hidden" name="id" value={f.id} />
-              <input name="nome" defaultValue={f.nome} className="campo !py-1.5 font-semibold" aria-label="Nome" />
-              <input name="uf" defaultValue={f.uf} className="campo !py-1.5" aria-label="UF" maxLength={2} />
-              <input name="municipio" defaultValue={f.municipio} className="campo !py-1.5" aria-label="Município" />
-              <input name="siglasSsw" defaultValue={f.siglasSsw.join(", ")} className="campo !py-1.5 uppercase" aria-label="Siglas no SSW" placeholder="ex.: GRU" />
-              <select name="responsavelPadraoId" defaultValue={f.responsavelPadraoId ?? ""} className={cx("campo !py-1.5", !f.responsavelPadraoId && "!border-amber-400")} aria-label="Responsável padrão">{opts}</select>
-              <select name="substitutoPadraoId" defaultValue={f.substitutoPadraoId ?? ""} className="campo !py-1.5" aria-label="Substituto padrão">{opts}</select>
-              <label className="flex items-center gap-1 text-xs"><input type="checkbox" name="ativa" defaultChecked={f.ativa} /> ativa</label>
-              <span className="text-right text-sm tabular-nums">{f._count.contas}</span>
+          <div className="grid gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:border-marinho-800 dark:bg-marinho-900/60 max-md:hidden md:grid-cols-[1fr_1.6fr_0.8fr_56px_64px_84px]"><span>Empresa</span><span>Razão social</span><span>Raiz do CNPJ</span><span>Ativa</span><span className="text-right">Filiais</span><span /></div>
+          {grupos.map((g) => (
+            <form key={g.id} action={A.salvarEmpresaGrupo} className="grid items-center gap-2 border-b border-slate-100 px-3 py-2 dark:border-marinho-800 md:grid-cols-[1fr_1.6fr_0.8fr_56px_64px_84px]">
+              <input type="hidden" name="id" value={g.id} />
+              <input name="nome" defaultValue={g.nome} className="campo !py-1.5 font-semibold" aria-label="Empresa" />
+              <input name="razaoSocial" defaultValue={g.razaoSocial ?? ""} className="campo !py-1.5" aria-label="Razão social" placeholder="opcional" />
+              <input name="cnpjRaiz" defaultValue={g.cnpjRaiz ?? ""} className="campo !py-1.5 tabular-nums" aria-label="Raiz do CNPJ" placeholder="8 dígitos" />
+              <label className="flex items-center gap-1 text-xs"><input type="checkbox" name="ativa" defaultChecked={g.ativa} /> ativa</label>
+              <span className="text-right text-sm tabular-nums">{g.filiais.length}</span>
               <Botao variante="secundario" className="!py-1.5">Salvar</Botao>
             </form>
           ))}
+          <form action={A.salvarEmpresaGrupo} className="grid items-end gap-2 px-3 py-3 md:grid-cols-[1fr_1.6fr_0.8fr_auto]">
+            <label><span className="rotulo">Nova empresa</span><input name="nome" required className="campo" placeholder="ex.: Transvalen" /></label>
+            <label><span className="rotulo">Razão social</span><input name="razaoSocial" className="campo" /></label>
+            <label><span className="rotulo">Raiz do CNPJ</span><input name="cnpjRaiz" className="campo" placeholder="8 dígitos" /></label>
+            <Botao>Incluir</Botao>
+          </form>
         </>) : (
           <div className="overflow-x-auto"><table className="tabela">
-            <thead><tr><th>Filial</th><th>Local</th><th>Siglas no SSW</th><th>Responsável padrão</th><th>Substituto padrão</th><th>Ativa</th><th className="text-right">Contas</th></tr></thead>
-            <tbody>{filiais.map((f) => (
-              <tr key={f.id}><td className="font-semibold">{f.nome}</td><td>{f.municipio}/{f.uf}</td><td>{f.siglasSsw.join(", ") || "—"}</td><td>{f.responsavelPadrao?.nome ?? <Selo tom="ambar">Sem responsável</Selo>}</td><td>{f.substitutoPadrao?.nome ?? "—"}</td><td>{f.ativa ? "Sim" : "Não"}</td><td className="text-right">{f._count.contas}</td></tr>
-            ))}</tbody>
+            <thead><tr><th>Empresa</th><th>Razão social</th><th>Raiz do CNPJ</th><th>Ativa</th><th className="text-right">Filiais</th></tr></thead>
+            <tbody>{grupos.map((g) => <tr key={g.id}><td className="font-semibold">{g.nome}</td><td>{g.razaoSocial ?? "—"}</td><td className="tabular-nums">{g.cnpjRaiz ?? "—"}</td><td>{g.ativa ? "Sim" : "Não"}</td><td className="text-right">{g.filiais.length}</td></tr>)}</tbody>
           </table></div>
         )}
       </Card>
-      {edita && (
+
+      {grupos.map((g) => (
+        <Card key={g.id} titulo={`Filiais · ${g.nome}`} sem_padding>
+          {!g.filiais.length ? <div className="px-3 py-4 text-sm text-slate-500">Nenhuma filial.</div> : edita ? (<>
+            {g.filiais.map((f) => (
+              <div key={f.id} className="border-b border-slate-100 dark:border-marinho-800">
+                <form action={A.salvarFilial} className="space-y-2 px-3 py-3">
+                  <input type="hidden" name="id" value={f.id} />
+                  <div className="grid items-end gap-2 md:grid-cols-[1.5fr_1.3fr_64px_1fr_1.2fr_80px]">
+                    <label><span className={ROT}>Filial</span><input name="nome" defaultValue={f.nome} className="campo !py-1.5 font-semibold" /></label>
+                    <label><span className={ROT}>CNPJ do estabelecimento</span><input name="cnpj" defaultValue={f.cnpj ? formatarDocumento(f.cnpj) : ""} className={cx("campo !py-1.5 tabular-nums", !f.cnpj && "!border-amber-400")} placeholder="00.000.000/0000-00" /></label>
+                    <label><span className={ROT}>UF</span><input name="uf" defaultValue={f.uf} className="campo !py-1.5" maxLength={2} /></label>
+                    <label><span className={ROT}>Município</span><input name="municipio" defaultValue={f.municipio} className="campo !py-1.5" /></label>
+                    <label><span className={ROT}>Siglas no SSW</span><input name="siglasSsw" defaultValue={f.siglasSsw.join(", ")} className="campo !py-1.5 uppercase" placeholder="ex.: GRU" /></label>
+                    <div className="pb-2 text-right text-sm"><span className={ROT}>Contas</span><span className="tabular-nums">{f._count.contas}</span></div>
+                  </div>
+                  <div className="grid items-end gap-2 md:grid-cols-[1fr_1.2fr_1.2fr_auto_auto]">
+                    <label><span className={ROT}>Empresa do grupo</span><select name="empresaGrupoId" defaultValue={f.empresaGrupoId} className="campo !py-1.5">{optsGrupo}</select></label>
+                    <label><span className={ROT}>Responsável padrão</span><select name="responsavelPadraoId" defaultValue={f.responsavelPadraoId ?? ""} className={cx("campo !py-1.5", !f.responsavelPadraoId && "!border-amber-400")}>{opts}</select></label>
+                    <label><span className={ROT}>Substituto padrão</span><select name="substitutoPadraoId" defaultValue={f.substitutoPadraoId ?? ""} className="campo !py-1.5">{opts}</select></label>
+                    <label className="flex items-center gap-1 pb-2 text-xs"><input type="checkbox" name="ativa" defaultChecked={f.ativa} /> ativa</label>
+                    <Botao variante="secundario" className="!py-1.5">Salvar</Botao>
+                  </div>
+                </form>
+                {sugestoes.has(f.id) && (
+                  <form action={A.usarCnpjDoSsw} className="flex flex-wrap items-center gap-2 px-3 pb-2 text-xs text-slate-600 dark:text-slate-300">
+                    <input type="hidden" name="id" value={f.id} />
+                    <span>O relatório 677 do SSW informa o CNPJ <b className="tabular-nums">{formatarDocumento(sugestoes.get(f.id)!)}</b> para {f.siglasSsw.join(", ")}.</span>
+                    <Botao variante="secundario" className="!px-2 !py-1 !text-xs">Usar este CNPJ</Botao>
+                  </form>
+                )}
+              </div>
+            ))}
+          </>) : (
+            <div className="overflow-x-auto"><table className="tabela">
+              <thead><tr><th>Filial</th><th>CNPJ</th><th>Local</th><th>Siglas no SSW</th><th>Responsável padrão</th><th>Substituto padrão</th><th>Ativa</th><th className="text-right">Contas</th></tr></thead>
+              <tbody>{g.filiais.map((f) => (
+                <tr key={f.id}><td className="font-semibold">{f.nome}</td><td className="tabular-nums">{f.cnpj ? formatarDocumento(f.cnpj) : "—"}</td><td>{f.municipio}/{f.uf}</td><td>{f.siglasSsw.join(", ") || "—"}</td><td>{f.responsavelPadrao?.nome ?? <Selo tom="ambar">Sem responsável</Selo>}</td><td>{f.substitutoPadrao?.nome ?? "—"}</td><td>{f.ativa ? "Sim" : "Não"}</td><td className="text-right">{f._count.contas}</td></tr>
+              ))}</tbody>
+            </table></div>
+          )}
+        </Card>
+      ))}
+
+      {edita && grupos.length > 0 && (
         <Card titulo="Nova filial">
-          <form action={A.salvarFilial} className="grid gap-3 md:grid-cols-[1fr_80px_1fr_120px_1fr_1fr_auto] md:items-end">
-            <label><span className="rotulo">Nome</span><input name="nome" required className="campo" /></label>
+          <form action={A.salvarFilial} className="grid gap-3 md:grid-cols-[1fr_1fr_1fr_70px_1fr_110px_1fr_1fr_auto] md:items-end">
+            <label><span className="rotulo">Nome</span><input name="nome" required className="campo" placeholder="ex.: Transvalen Curitiba" /></label>
+            <label><span className="rotulo">Empresa</span><select name="empresaGrupoId" required className="campo">{optsGrupo}</select></label>
+            <label><span className="rotulo">CNPJ</span><input name="cnpj" className="campo" /></label>
             <label><span className="rotulo">UF</span><input name="uf" required maxLength={2} className="campo" /></label>
             <label><span className="rotulo">Município</span><input name="municipio" required className="campo" /></label>
-            <label><span className="rotulo">Siglas no SSW</span><input name="siglasSsw" className="campo uppercase" placeholder="ex.: CNL" /></label>
+            <label><span className="rotulo">Siglas no SSW</span><input name="siglasSsw" className="campo uppercase" placeholder="ex.: CWB" /></label>
             <label><span className="rotulo">Responsável</span><select name="responsavelPadraoId" className="campo">{opts}</select></label>
             <label><span className="rotulo">Substituto</span><select name="substitutoPadraoId" className="campo">{opts}</select></label>
             <Botao>Incluir</Botao>

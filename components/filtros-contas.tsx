@@ -1,8 +1,10 @@
 import type { FiltrosContas } from "@/lib/consultas";
 import { NOME_SITUACAO } from "@/lib/dominio/contas";
+import type { GrupoUnidades } from "@/lib/dominio/filiais";
+import { OpcoesUnidade } from "./seletor-unidade";
 
 type Op = { id: string; nome: string };
-export function FiltrosContasForm({ f, filiais, categorias, fornecedores, usuarios, acao = "/contas" }: { f: FiltrosContas; filiais: Op[]; categorias: Op[]; fornecedores: Op[]; usuarios: Op[]; acao?: string }) {
+export function FiltrosContasForm({ f, filiais, categorias, fornecedores, usuarios, acao = "/contas" }: { f: FiltrosContas; filiais: GrupoUnidades[]; categorias: Op[]; fornecedores: Op[]; usuarios: Op[]; acao?: string }) {
   const sel = (nome: keyof FiltrosContas, ops: Op[], vazio: string) => (
     <select name={nome} defaultValue={f[nome] ?? ""} className="campo">
       <option value="">{vazio}</option>
@@ -12,7 +14,7 @@ export function FiltrosContasForm({ f, filiais, categorias, fornecedores, usuari
   return (
     <form action={acao} className="mb-4 grid gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 dark:border-marinho-800 dark:bg-marinho-900/50">
       <input name="q" defaultValue={f.q} placeholder="Buscar: fornecedor, documento, NF, CNPJ, valor…" className="campo sm:col-span-2" />
-      {sel("filial", filiais, "Todas as filiais")}
+      <select name="filial" defaultValue={f.filial ?? ""} className="campo"><OpcoesUnidade grupos={filiais} /></select>
       {sel("categoria", categorias, "Todas as categorias")}
       {sel("fornecedor", fornecedores, "Todos os fornecedores")}
       {sel("responsavel", usuarios, "Qualquer responsável")}

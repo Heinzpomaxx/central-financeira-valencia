@@ -11,10 +11,8 @@ import { hashSenha, senhaForte } from "../lib/auth/senha";
 import { garantirFeriados } from "../lib/deteccoes";
 import { auditar } from "../lib/auditoria";
 import { cnpjValido } from "../lib/documentos";
+import { GRUPO_PADRAO } from "../lib/dominio/filiais";
 
-// Siglas das unidades no SSW (conferidas no relatório 677 da Valência). Outras siglas (MTZ, MTB, FRT, FRB, SAO, CNL, CLO...)
-// aparecem como "unidade sem filial" na importação até alguém dizer, em Cadastros › Filiais, a qual filial pertencem.
-const FILIAIS = [["Guarulhos", "SP", "Guarulhos", ["GRU"]], ["Londrina", "PR", "Londrina", ["LDA", "LDB"]], ["Maringá", "PR", "Maringá", ["MGA", "MGB"]]] as const;
 const CATEGORIAS: [string, string, "FIXA" | "VARIAVEL", "ANTECIPAR" | "POSTERGAR" | "MANTER"][] = [
   ["Tributos federais", "Tributos e impostos", "VARIAVEL", "ANTECIPAR"], ["ICMS", "Tributos e impostos", "VARIAVEL", "ANTECIPAR"],
   ["Folha de pagamento", "Pessoal", "FIXA", "ANTECIPAR"], ["FGTS e INSS", "Pessoal", "VARIAVEL", "ANTECIPAR"],
@@ -39,7 +37,11 @@ async function main() {
   const empresa = await db.empresa.create({ data: { nome: e.INIT_EMPRESA!, cnpj: cnpj || "00000000000000" } });
   await db.configuracao.create({ data: { empresaId: empresa.id } });
   await db.simuladorSsw.upsert({ where: { id: "singleton" }, update: { ativo: false }, create: { id: "singleton", ativo: false } }); // simulador DESLIGADO em produção
-  if (e.INIT_SEM_FILIAIS !== "true") for (const [nome, uf, municipio, siglas] of FILIAIS) await db.filial.create({ data: { empresaId: empresa.id, nome, uf, municipio, siglasSsw: [...siglas] } });
+  // Empresas do grupo e filiais com as siglas do SSW (lib/dominio/filiais.ts › GRUPO_PADRAO). CNPJs: cadastrar na tela.
+  if (e.INIT_SEM_FILIAIS !== "true") for (const g of GRUPO_PADRAO) {
+    const grupo = await db.empresaGrupo.create({ data: { empresaId: empresa.id, nome: g.nome } });
+    for (const f of g.filiais) await db.filial.create({ data: { ...f, empresaId: empresa.id, empresaGrupoId: grupo.id } });
+  }
   for (const [nome, grupo, tipo, regra] of CATEGORIAS) await db.categoria.create({ data: { empresaId: empresa.id, nome, grupo, tipo, regraDiaNaoUtil: regra } });
   await db.regraAprovacao.createMany({ data: [
     { empresaId: empresa.id, nome: "A partir de R$ 1.000 — analista", valorMinimo: 1000, nivel: 1, perfilMinimo: "ANALISTA" },

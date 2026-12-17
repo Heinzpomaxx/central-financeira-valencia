@@ -55,10 +55,34 @@ exportação real (ISO-8859-1, separador `;`, uma linha por produto, datas `dd/m
 - a categoria escolhida para cada evento do SSW (ex.: `5409 - MANUTENCAO DE FROTA`) fica sugerida nas próximas vezes;
 - lançamentos com CPF genérico no SSW (ex.: `111.111.111-11 DIVERSOS`) pedem o fornecedor de verdade ao virar conta.
 
-As unidades do SSW são ligadas às filiais em *Cadastros › Filiais › Siglas no SSW*. A instalação já liga GRU (Guarulhos),
-LDA e LDB (Londrina), MGA e MGB (Maringá). As demais siglas do arquivo (MTZ, MTB, FRT, FRB, SAO, CNL, CLO) aparecem como
-"unidade sem filial" até alguém decidir a qual filial pertencem. A listagem de despesas do SSW
-(opção 475, segundo outro projeto que integra com o SSW; confirme no seu menu) é a candidata para gerar essa planilha.
+### Empresas do grupo e filiais
+
+A central separa as **empresas do grupo** (pessoas jurídicas) das **filiais** (estabelecimentos, cada um com seu CNPJ).
+A instalação já cria a estrutura que o cadastro de unidades do SSW mostra:
+
+| Empresa | Filial | Siglas no SSW |
+|---|---|---|
+| Transvalen | Transvalen Londrina | MTZ (matriz), LDA, FRT (frota) |
+| Transvalen | Transvalen Maringá | MGA |
+| Transvalen | Transvalen Guarulhos | GRU |
+| Transdelta | Transdelta Londrina | MTB (matriz), LDB, FRB (frota) |
+| Transdelta | Transdelta Maringá | MGB |
+| Transdelta | Transdelta Guarulhos | SAO |
+| CNL Transportes | CNL Guarulhos | CNL |
+| CNL Transportes | CNL Londrina | CLO |
+
+Siglas que compartilham o mesmo CNPJ no SSW (matriz, filial e frota) ficam na mesma filial. FEC (unidade fechada) e as
+unidades de terceiros (VIP, JOR, CPX, CWB, NPI, RAF, RJO, EPN) não são filiais. Os CNPJs não vêm no código: em
+*Cadastros › Filiais* a tela mostra o CNPJ que o relatório 677 informa para as siglas de cada filial e um botão
+*Usar este CNPJ*. A importação liga cada lançamento à filial **pelo CNPJ do estabelecimento** (coluna `CNPJ_FILIAL`) e,
+se a filial ainda não tiver CNPJ, pela sigla. Se a sigla estiver numa filial com outro CNPJ, o lançamento fica sem
+filial e a importação registra a divergência. Ao salvar siglas ou CNPJ, os lançamentos que ainda não viraram conta são
+religados na hora. Painel, calendário, contas e relatórios filtram por filial ou pela empresa inteira, e há o relatório
+*Gastos por empresa do grupo*.
+
+**Planilha com vencimento.** A listagem de despesas do SSW (opção 475, segundo outro projeto que integra com o SSW;
+confirme no seu menu) é a candidata para gerar a planilha comum, que traz vencimento. Na coluna *Filial* dessa planilha
+vale o nome da filial na central ou a sigla do SSW.
 Se o suporte do SSW liberar uma exportação agendada (arquivo por e-mail ou SFTP), a central pode ler esse arquivo
 automaticamente sem mudar o resto.
 

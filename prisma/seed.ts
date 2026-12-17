@@ -9,6 +9,7 @@ import { dia, hojeSP, iso, somarDias, competencia } from "../lib/datas";
 import { criarConta, proximaParcela, programarPagamento, marcarEnviadoAoBanco, decidirAprovacao, novoCodigoPagamento, recalcularVencimentos } from "../lib/dominio/contas";
 import { garantirFeriados } from "../lib/deteccoes";
 import { SISTEMA } from "../lib/auditoria";
+import { GRUPO_PADRAO } from "../lib/dominio/filiais";
 
 export const SENHA_DEMO = "Demo@Valencia2026";
 
@@ -31,7 +32,7 @@ export async function limparTudo() {
     throw new Error("Recusado: o seed de demonstração apaga todos os dados. Defina DEMO=true apenas em ambiente de demonstração.");
   }
   await db.$executeRawUnsafe(`ALTER TABLE "Auditoria" DISABLE TRIGGER USER`);
-  const tabelas = ["Notificacao", "EmailSimulado", "Alerta", "Excecao", "Pagamento", "MovimentoBancario", "ArquivoBancario", "Aprovacao", "Anexo", "Conta", "Recorrencia", "RegraAprovacao", "DadoBancarioFornecedor", "Fornecedor", "Categoria", "CentroCusto", "DivergenciaImportacao", "Importacao", "Ausencia", "Sessao", "PapelUsuario", "Usuario", "Filial", "Configuracao", "Empresa", "Feriado", "Auditoria", "ExecucaoRotina", "SimuladorSsw"];
+  const tabelas = ["Notificacao", "EmailSimulado", "Alerta", "Excecao", "Pagamento", "MovimentoBancario", "ArquivoBancario", "Aprovacao", "Anexo", "Conta", "Recorrencia", "RegraAprovacao", "DadoBancarioFornecedor", "Fornecedor", "Categoria", "CentroCusto", "DivergenciaImportacao", "Importacao", "Ausencia", "Sessao", "PapelUsuario", "Usuario", "LancamentoSsw", "Filial", "EmpresaGrupo", "Configuracao", "Empresa", "Feriado", "Auditoria", "ExecucaoRotina", "SimuladorSsw"];
   await db.$executeRawUnsafe(`TRUNCATE ${tabelas.map((t) => `"${t}"`).join(", ")} RESTART IDENTITY CASCADE`);
   await db.$executeRawUnsafe(`ALTER TABLE "Auditoria" ENABLE TRIGGER USER`);
 }
@@ -45,12 +46,16 @@ export async function semear(agora = new Date()) {
   await db.configuracao.create({ data: { empresaId: E } });
   await db.simuladorSsw.create({ data: { id: "singleton", ativo: true, forcarFalha: false } });
 
-  const filiaisDef = [
-    ["Guarulhos", "SP", "Guarulhos"], ["Londrina", "PR", "Londrina"], ["Maringá", "PR", "Maringá"],
-  ] as const;
+  // Empresas do grupo e filiais (estrutura real do SSW, sem CNPJs: lib/dominio/filiais.ts › GRUPO_PADRAO).
+  // Os dados de demonstração usam as filiais da Transvalen, apelidadas aqui pela cidade.
   const F: Record<string, string> = {};
-  const siglas: Record<string, string[]> = { Guarulhos: ["GRU"], Londrina: ["LDA", "LDB"], "Maringá": ["MGA", "MGB"] };
-  for (const [nome, uf, municipio] of filiaisDef) F[nome] = (await db.filial.create({ data: { empresaId: E, nome, uf, municipio, siglasSsw: siglas[nome] ?? [] } })).id;
+  for (const g of GRUPO_PADRAO) {
+    const grupo = await db.empresaGrupo.create({ data: { empresaId: E, nome: g.nome } });
+    for (const f of g.filiais) {
+      const id = (await db.filial.create({ data: { ...f, empresaId: E, empresaGrupoId: grupo.id } })).id;
+      F[g.nome === "Transvalen" ? f.municipio : f.nome] = id;
+    }
+  }
 
   // Feriados: nacionais calculados e locais conferidos das cidades das filiais (lib/feriados.ts › feriadosLocais)
   await garantirFeriados(db, E, agora);
@@ -136,7 +141,7 @@ export async function semear(agora = new Date()) {
   const respPorFilial: Record<string, [string, string]> = {
     Guarulhos: [U.Marcos, U.Juliana], Londrina: [U.Rafael, U.Juliana], "Maringá": [U.Paula, U.Rafael],
   };
-  const filiaisNomes = Object.keys(F);
+  const filiaisNomes = ["Guarulhos", "Londrina", "Maringá"]; // Transvalen
   // Responsáveis padrão por filial
   for (const [fn, [r, s]] of Object.entries(respPorFilial)) {
     await db.filial.update({ where: { id: F[fn] }, data: { responsavelPadraoId: r, substitutoPadraoId: s } });

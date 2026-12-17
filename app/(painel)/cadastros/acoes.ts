@@ -5,7 +5,8 @@ import { db } from "@/lib/db";
 import { exigirPermissao } from "@/lib/auth/sessao";
 import { auditar } from "@/lib/auditoria";
 import { dia } from "@/lib/datas";
-import { documentoValido } from "@/lib/documentos";
+import { documentoValido, cnpjValido } from "@/lib/documentos";
+import { reatribuirLancamentosSsw, cnpjSugeridoPeloSsw } from "@/lib/dominio/filiais";
 import { registrarDadoBancario } from "@/lib/integracoes/ssw";
 import { recalcularVencimentos } from "@/lib/dominio/contas";
 
@@ -17,17 +18,52 @@ async function emp() {
   return exigirPermissao("cadastro.editar");
 }
 
+// ── Empresas do grupo ──
+export async function salvarEmpresaGrupo(fd: FormData) {
+  const u = await emp();
+  const id = t(fd, "id");
+  const cnpjRaiz = t(fd, "cnpjRaiz").replace(/\D/g, "").slice(0, 8);
+  const dados = { nome: t(fd, "nome"), razaoSocial: t(fd, "razaoSocial") || null, cnpjRaiz: cnpjRaiz || null, ativa: id ? fd.get("ativa") === "on" : true };
+  if (!dados.nome) volta("filiais", "erro", "Informe o nome da empresa.");
+  if (cnpjRaiz && cnpjRaiz.length !== 8) volta("filiais", "erro", "A raiz do CNPJ tem 8 dígitos (os primeiros do CNPJ).");
+  const repetida = await db.empresaGrupo.findFirst({ where: { empresaId: u.empresaId, nome: { equals: dados.nome, mode: "insensitive" }, ...(id ? { id: { not: id } } : {}) } });
+  if (repetida) volta("filiais", "erro", `Já existe a empresa ${repetida.nome}.`);
+  if (id) {
+    const antes = await db.empresaGrupo.findFirstOrThrow({ where: { id, empresaId: u.empresaId }, include: { filiais: { select: { nome: true, cnpj: true } } } });
+    const fora = cnpjRaiz ? antes.filiais.find((f) => f.cnpj && !f.cnpj.startsWith(cnpjRaiz)) : null;
+    if (fora) volta("filiais", "erro", `A filial ${fora.nome} tem CNPJ de outra raiz. Corrija a filial antes.`);
+    const { filiais: _f, ...semFiliais } = antes;
+    await db.empresaGrupo.update({ where: { id }, data: dados });
+    await auditar(db, u.ator, "EMPRESA_GRUPO_ALTERADA", "EmpresaGrupo", id, semFiliais, dados);
+  } else {
+    const g = await db.empresaGrupo.create({ data: { ...dados, empresaId: u.empresaId } });
+    await auditar(db, u.ator, "EMPRESA_GRUPO_CRIADA", "EmpresaGrupo", g.id, null, dados);
+  }
+  revalidatePath("/", "layout");
+  volta("filiais", "ok", "Empresa salva.");
+}
+
 // ── Filiais ──
 export async function salvarFilial(fd: FormData) {
   const u = await emp();
   const id = t(fd, "id");
+  const cnpj = t(fd, "cnpj").replace(/\D/g, "");
   const dados = {
-    nome: t(fd, "nome"), uf: t(fd, "uf").toUpperCase().slice(0, 2), municipio: t(fd, "municipio"),
+    nome: t(fd, "nome"), uf: t(fd, "uf").toUpperCase().slice(0, 2), municipio: t(fd, "municipio"), empresaGrupoId: t(fd, "empresaGrupoId"),
+    cnpj: cnpj || null,
     responsavelPadraoId: t(fd, "responsavelPadraoId") || null, substitutoPadraoId: t(fd, "substitutoPadraoId") || null,
     ativa: id ? fd.get("ativa") === "on" : true,
     siglasSsw: [...new Set(t(fd, "siglasSsw").toUpperCase().split(/[\s,;]+/).filter(Boolean))],
   };
   if (!dados.nome || dados.uf.length !== 2 || !dados.municipio) volta("filiais", "erro", "Informe nome, UF e município.");
+  const grupo = await db.empresaGrupo.findFirst({ where: { id: dados.empresaGrupoId, empresaId: u.empresaId } });
+  if (!grupo) volta("filiais", "erro", "Escolha a empresa do grupo a que a filial pertence.");
+  if (cnpj && !cnpjValido(cnpj)) volta("filiais", "erro", "CNPJ da filial inválido.");
+  if (cnpj && grupo!.cnpjRaiz && !cnpj.startsWith(grupo!.cnpjRaiz)) volta("filiais", "erro", `O CNPJ não é da ${grupo!.nome} (a raiz cadastrada é ${grupo!.cnpjRaiz}).`);
+  if (cnpj) {
+    const mesmo = await db.filial.findFirst({ where: { empresaId: u.empresaId, cnpj, ...(id ? { id: { not: id } } : {}) }, select: { nome: true } });
+    if (mesmo) volta("filiais", "erro", `CNPJ já cadastrado na filial ${mesmo.nome}. No SSW, siglas do mesmo CNPJ (matriz, filial, frota) ficam na mesma filial.`);
+  }
   const outras = await db.filial.findMany({ where: { empresaId: u.empresaId, ...(id ? { id: { not: id } } : {}), siglasSsw: { hasSome: dados.siglasSsw } }, select: { nome: true, siglasSsw: true } });
   if (outras.length) volta("filiais", "erro", `Sigla do SSW já usada na filial ${outras[0].nome}.`);
   if (dados.responsavelPadraoId && dados.responsavelPadraoId === dados.substitutoPadraoId) volta("filiais", "erro", "Responsável e substituto precisam ser pessoas diferentes.");
@@ -40,8 +76,31 @@ export async function salvarFilial(fd: FormData) {
     const f = await db.filial.create({ data: { ...dados, empresaId: u.empresaId } });
     await auditar(db, u.ator, "FILIAL_CRIADA", "Filial", f.id, null, dados);
   }
+  const religados = await reatribuirLancamentosSsw(db, u.empresaId);
   revalidatePath("/", "layout");
-  volta("filiais", "ok", "Filial salva.");
+  volta("filiais", "ok", religados ? `Filial salva. ${religados} lançamento(s) do SSW tiveram a filial atualizada.` : "Filial salva.");
+}
+
+/** Preenche o CNPJ da filial com o que o relatório 677 informa para as siglas dela (só quando alguém clica). */
+export async function usarCnpjDoSsw(fd: FormData) {
+  const u = await emp();
+  const filial = await db.filial.findFirst({ where: { id: t(fd, "id"), empresaId: u.empresaId }, include: { empresaGrupo: true } });
+  if (!filial) volta("filiais", "erro", "Filial não encontrada.");
+  if (filial!.cnpj) volta("filiais", "erro", "A filial já tem CNPJ.");
+  const cnpj = await cnpjSugeridoPeloSsw(db, u.empresaId, filial!.siglasSsw);
+  if (!cnpj || !cnpjValido(cnpj)) volta("filiais", "erro", "O SSW não informa um CNPJ único e válido para as siglas desta filial.");
+  if (filial!.empresaGrupo.cnpjRaiz && !cnpj!.startsWith(filial!.empresaGrupo.cnpjRaiz)) volta("filiais", "erro", `O CNPJ que o SSW informa não é da ${filial!.empresaGrupo.nome}. Confira as siglas.`);
+  const mesmo = await db.filial.findFirst({ where: { empresaId: u.empresaId, cnpj }, select: { nome: true } });
+  if (mesmo) volta("filiais", "erro", `Esse CNPJ já está na filial ${mesmo.nome}.`);
+  await db.filial.update({ where: { id: filial!.id }, data: { cnpj } });
+  await auditar(db, u.ator, "FILIAL_ALTERADA", "Filial", filial!.id, { cnpj: null }, { cnpj, origem: "relatório 677 do SSW" });
+  if (!filial!.empresaGrupo.cnpjRaiz) {
+    await db.empresaGrupo.update({ where: { id: filial!.empresaGrupoId }, data: { cnpjRaiz: cnpj!.slice(0, 8) } });
+    await auditar(db, u.ator, "EMPRESA_GRUPO_ALTERADA", "EmpresaGrupo", filial!.empresaGrupoId, { cnpjRaiz: null }, { cnpjRaiz: cnpj!.slice(0, 8), origem: "CNPJ da filial " + filial!.nome });
+  }
+  await reatribuirLancamentosSsw(db, u.empresaId);
+  revalidatePath("/", "layout");
+  volta("filiais", "ok", `CNPJ da filial ${filial!.nome} preenchido.`);
 }
 
 // ── Fornecedores ──

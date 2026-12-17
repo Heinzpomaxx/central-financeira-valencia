@@ -17,7 +17,9 @@ import { registrarAcessoNegado } from "@/lib/auth/sessao";
 import { verificarCadeia, type Ator } from "@/lib/auditoria";
 import { ehDiaUtil, carregarFeriados } from "@/lib/feriados";
 import { decodificar, importarRelatorio677, criarContaDoLancamento, ignorarLancamento, reabrirLancamento, verificarLancamentosPendentes } from "@/lib/integracoes/ssw677";
-import { arquivo677, item } from "./fixtures/ssw677";
+import { arquivo677, item, cnpjFicticio } from "./fixtures/ssw677";
+import { reatribuirLancamentosSsw, whereUnidade, cnpjSugeridoPeloSsw, PREFIXO_EMPRESA } from "@/lib/dominio/filiais";
+import { whereContas } from "@/lib/consultas";
 
 let E = "";
 let U: Record<string, string> = {};
@@ -132,7 +134,7 @@ describe("4. Falha de comunicação com o SSW", () => {
     // Alternativa manual: planilha
     const manual = await importarLinhas(E, ator("Juliana"), "SSW_PLANILHA", "manual.xlsx", interpretarLinhas([
       ["ID Lançamento", "Fornecedor", "CNPJ/CPF", "Valor", "Vencimento", "Filial"],
-      ["MANUAL-1", "Fornecedor Planilha (fictício)", "11444777000161", "2.345,67", iso(somarDias(hoje, 20)), "Londrina"],
+      ["MANUAL-1", "Fornecedor Planilha (fictício)", "11444777000161", "2.345,67", iso(somarDias(hoje, 20)), "Transvalen Londrina"],
     ]));
     expect(manual).toMatchObject({ sucesso: true, novas: 1 });
     expect(await db.alerta.count({ where: { empresaId: E, tipo: "SSW_FALHA", resolvidoEm: null } })).toBe(0);
@@ -149,7 +151,7 @@ describe("5. Tentativa de lançamento duplicado", () => {
     expect(await db.alerta.count({ where: { contaId: c.id, tipo: "DUPLICIDADE" } })).toBe(1);
   });
   it("reimportar a mesma planilha do SSW não duplica contas", async () => {
-    const planilha = [["ID Lançamento", "Fornecedor", "CNPJ/CPF", "Valor", "Vencimento", "Filial"], ["REIMP-1", "Fornecedor Reimport (fictício)", "11444777000161", "900,00", iso(somarDias(hoje, 40)), "Maringá"]];
+    const planilha = [["ID Lançamento", "Fornecedor", "CNPJ/CPF", "Valor", "Vencimento", "Filial"], ["REIMP-1", "Fornecedor Reimport (fictício)", "11444777000161", "900,00", iso(somarDias(hoje, 40)), "MGA"]]; // sigla do SSW
     const a = await importarLinhas(E, ator("Juliana"), "SSW_PLANILHA", "a.xlsx", interpretarLinhas(planilha));
     const b = await importarLinhas(E, ator("Juliana"), "SSW_PLANILHA", "a.xlsx", interpretarLinhas(planilha));
     expect(a).toMatchObject({ novas: 1 });
@@ -251,7 +253,7 @@ describe("9b. Feriados das cidades das filiais", () => {
     expect(londrina.length).toBe(2);
     expect(londrina.every((f) => f.conferido)).toBe(true);
     expect(await db.feriado.count({ where: { uf: "PR", abrangencia: "ESTADUAL" } })).toBe(0); // 19/12 não é feriado
-    const nova = await db.filial.create({ data: { empresaId: E, nome: "Cascavel (teste)", uf: "PR", municipio: "Cascavel" } });
+    const nova = await db.filial.create({ data: { empresaId: E, empresaGrupoId: (await db.empresaGrupo.findFirstOrThrow({ where: { empresaId: E } })).id, nome: "Cascavel (teste)", uf: "PR", municipio: "Cascavel" } });
     await garantirFeriados(db, E, agora);
     const chave = `fer:${E}:${ano}:cidade:PR|cascavel`;
     expect((await db.alerta.findUniqueOrThrow({ where: { chave } })).resolvidoEm).toBeNull();
@@ -390,9 +392,7 @@ describe("Relatório 677 do SSW", () => {
   let r: Awaited<ReturnType<typeof importarRelatorio677>>;
 
   beforeAll(async () => {
-    await db.filial.update({ where: { id: F.Guarulhos }, data: { siglasSsw: ["GRU"] } });
-    await db.filial.update({ where: { id: F.Londrina }, data: { siglasSsw: ["LDA", "LDB"] } });
-    await db.filial.update({ where: { id: F["Maringá"] }, data: { siglasSsw: ["MGA"] } });
+    // Siglas do seed (lib/dominio/filiais.ts › GRUPO_PADRAO): GRU, MTZ/LDA/FRT e MGA nas filiais da Transvalen.
     // Conta que já existe na central para o lançamento 677005 (mesmo fornecedor e nota): deve ser ligada, não duplicada.
     await criarConta(db, ator("Marcos"), { empresaId: E, filialId: F["Maringá"], fornecedorId: FORN, categoriaId: CAT["Pedágio"], descricao: "Frete já lançado",
       numeroNotaFiscal: "7005", valor: 640, vencimento: somarDias(hoje, 10) });
@@ -466,5 +466,56 @@ describe("Relatório 677 do SSW", () => {
     const r3 = await importarRelatorio677(E, ator("Juliana"), "677-outra.sswweb", texto, somarDias(hoje, -30));
     expect(r3.vinculados).toBe(0);
     expect((await db.lancamentoSsw.findFirstOrThrow({ where: { numero: "677100" } })).situacao).toBe("PENDENTE");
+  });
+});
+
+describe("Empresas do grupo e CNPJ da unidade", () => {
+  const ddmmaa = (d: Date) => `${iso(d).slice(8, 10)}/${iso(d).slice(5, 7)}/${iso(d).slice(2, 4)}`;
+  const td = cnpjFicticio("987654320001"), tdMaringa = cnpjFicticio("987654320002"), outro = cnpjFicticio("987654320009"), cnl = cnpjFicticio("555444330001");
+  const linha = (sigla: string, numero: string, cnpjFilial: string) => item({ sigla, numero, cnpjFilial, doc: "11.444.777/0001-61", nome: "OFICINA DIESEL (FICTÍCIO)",
+    evento: "5409 - MANUTENCAO DE FROTA", inclusao: ddmmaa(somarDias(hoje, -1)), nf: `99${numero}`, valor: "100,00" });
+  let r: Awaited<ReturnType<typeof importarRelatorio677>>;
+
+  beforeAll(async () => {
+    await db.filial.update({ where: { id: F["Transdelta Londrina"] }, data: { cnpj: td } });
+    await db.filial.update({ where: { id: F["Transdelta Maringá"] }, data: { cnpj: tdMaringa } });
+    r = await importarRelatorio677(E, ator("Juliana"), "677-grupo.sswweb", decodificar(arquivo677([
+      linha("ZZZ", "880001", td),         // sigla desconhecida, mas o CNPJ é da Transdelta Londrina
+      linha("MGB", "880002", outro),      // sigla da Transdelta Maringá com CNPJ de outro estabelecimento
+      linha("CLO", "880003", cnl),        // sigla da CNL Londrina (filial sem CNPJ cadastrado)
+      linha("WWW", "880004", cnl),        // sigla nova, ainda sem filial
+    ])), somarDias(hoje, -30));
+  });
+
+  it("o CNPJ do estabelecimento manda; sigla de filial com outro CNPJ não liga e vira divergência", async () => {
+    const filial = Object.fromEntries((await db.lancamentoSsw.findMany({ where: { numero: { startsWith: "88000" } } })).map((l) => [l.numero, l.filialId]));
+    expect(filial).toEqual({ "880001": F["Transdelta Londrina"], "880002": null, "880003": F["CNL Londrina"], "880004": null });
+    const div = await db.divergenciaImportacao.findMany({ where: { importacaoId: r.importacaoId } });
+    expect(div.find((d) => d.tipo === "CNPJ_FILIAL_DIVERGENTE")?.idSsw).toBe("MGB");
+    expect(div.find((d) => d.tipo === "UNIDADE_SEM_FILIAL")?.idSsw).toBe("WWW");
+    expect(r.siglasSemFilial).toEqual(["MGB", "WWW"]);
+  });
+
+  it("sugere o CNPJ que o SSW informa e religa a fila quando o cadastro muda", async () => {
+    expect(await cnpjSugeridoPeloSsw(db, E, ["CLO"])).toBe(cnl);
+    await db.filial.update({ where: { id: F["CNL Guarulhos"] }, data: { siglasSsw: ["CNL", "WWW"] } });
+    await db.filial.update({ where: { id: F["Transdelta Maringá"] }, data: { cnpj: outro } });
+    expect(await reatribuirLancamentosSsw(db, E)).toBe(2);
+    const filial = Object.fromEntries((await db.lancamentoSsw.findMany({ where: { numero: { in: ["880002", "880004"] } } })).map((l) => [l.numero, l.filialId]));
+    expect(filial).toEqual({ "880002": F["Transdelta Maringá"], "880004": F["CNL Guarulhos"] });
+  });
+
+  it("filtro por empresa do grupo junta as filiais dela e nunca amplia o acesso de quem só vê uma filial", async () => {
+    const tv = await db.empresaGrupo.findFirstOrThrow({ where: { empresaId: E, nome: "Transvalen" } });
+    const tdG = await db.empresaGrupo.findFirstOrThrow({ where: { empresaId: E, nome: "Transdelta" } });
+    await criarConta(db, ator("Marcos"), { empresaId: E, filialId: F["Transdelta Guarulhos"], fornecedorId: FORN, categoriaId: CAT["Pedágio"], descricao: "Conta da Transdelta",
+      valor: 55, vencimento: somarDias(hoje, 8) }, { ignorarDuplicidade: true });
+    const filiaisDe = async (w: object) => new Set((await db.conta.findMany({ where: { empresaId: E, ...w }, select: { filial: { select: { empresaGrupoId: true } } } })).map((c) => c.filial.empresaGrupoId));
+    expect(await filiaisDe(whereUnidade(null, `${PREFIXO_EMPRESA}${tv.id}`))).toEqual(new Set([tv.id]));
+    expect(await filiaisDe(whereUnidade(null, `${PREFIXO_EMPRESA}${tdG.id}`))).toEqual(new Set([tdG.id]));
+    // Quem só vê Guarulhos (Transvalen) não enxerga a Transdelta mexendo na URL
+    expect(await db.conta.count({ where: { empresaId: E, ...whereUnidade([F.Guarulhos], F["Transdelta Guarulhos"]) } })).toBe(0);
+    expect(await db.conta.count({ where: { empresaId: E, ...whereUnidade([F.Guarulhos], `${PREFIXO_EMPRESA}${tdG.id}`) } })).toBe(0);
+    expect(await db.conta.count({ where: whereContas(E, null, { filial: `${PREFIXO_EMPRESA}${tdG.id}`, situacao: "TODAS" }) })).toBe(1);
   });
 });

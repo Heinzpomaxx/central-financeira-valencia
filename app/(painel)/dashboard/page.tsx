@@ -1,5 +1,7 @@
+import { opcoesUnidades, whereUnidade, nomeUnidade } from "@/lib/dominio/filiais";
+import { OpcoesUnidade } from "@/components/seletor-unidade";
 import Link from "next/link";
-import { exigirUsuario, filtroFilial } from "@/lib/auth/sessao";
+import { exigirUsuario } from "@/lib/auth/sessao";
 import { db } from "@/lib/db";
 import { Cabecalho, Card, Indicador, Selo } from "@/components/ui";
 import { Grafico } from "@/components/grafico";
@@ -22,7 +24,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const sp = await searchParams;
   const u = await exigirUsuario();
   const hoje = hojeSP();
-  const base = { empresaId: u.empresaId, ...filtroFilial(u.filiais), ...(sp.filial ? { filialId: sp.filial } : {}) };
+  const base = { empresaId: u.empresaId, ...whereUnidade(u.filiais, sp.filial) };
   const abertas = { ...base, situacao: { in: SITUACOES_ABERTAS } };
   const inicio6m = proximaParcela(new Date(`${iso(hoje).slice(0, 7)}-01T00:00:00Z`), -5);
   const inicioMes = new Date(`${iso(hoje).slice(0, 7)}-01T00:00:00Z`);
@@ -36,7 +38,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     db.pagamento.aggregate({ where: { situacao: "CONFIRMADO", dataEfetiva: { gte: inicioMes }, conta: base }, _sum: { valorPago: true, juros: true, multa: true }, _count: true }),
     db.pagamento.findMany({ where: { situacao: "CONFIRMADO", dataEfetiva: { gte: inicio6m }, conta: base }, select: { dataEfetiva: true, valorPago: true, juros: true, multa: true, conta: { select: { categoria: { select: { grupo: true } }, filial: { select: { nome: true } } } } } }),
     db.configuracao.findUnique({ where: { empresaId: u.empresaId } }),
-    db.filial.findMany({ where: { empresaId: u.empresaId, ...(u.filiais ? { id: { in: u.filiais } } : {}) }, orderBy: { nome: "asc" } }),
+    opcoesUnidades(u.empresaId, u.filiais),
     db.importacao.findFirst({ where: { empresaId: u.empresaId }, orderBy: { iniciadaEm: "desc" } }),
     db.alerta.count({ where: { empresaId: u.empresaId, resolvidoEm: null, gravidade: { in: ["CRITICA", "ATENCAO"] } } }),
     db.conta.count({ where: { ...abertas, responsavelId: null } }),
@@ -75,11 +77,11 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
 
   return (
     <>
-      <Cabecalho titulo="Painel financeiro" subtitulo={`Situação em ${fmtDia(hoje)}${sp.filial ? ` · ${filiais.find((f) => f.id === sp.filial)?.nome}` : " · todas as filiais"}`}
+      <Cabecalho titulo="Painel financeiro" subtitulo={`Situação em ${fmtDia(hoje)}${nomeUnidade(filiais, sp.filial) ? ` · ${nomeUnidade(filiais, sp.filial)}` : " · todas as filiais"}`}
         acoes={
           <form className="flex gap-2">
             <select name="filial" defaultValue={sp.filial ?? ""} className="campo">
-              <option value="">Consolidado (todas)</option>{filiais.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
+              <OpcoesUnidade grupos={filiais} vazio="Consolidado (todas)" />
             </select>
             <button className="rounded-lg bg-marinho-700 px-3 text-sm font-semibold text-white">Aplicar</button>
           </form>

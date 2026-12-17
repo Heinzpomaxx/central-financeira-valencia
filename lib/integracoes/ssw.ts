@@ -168,8 +168,9 @@ export async function importarLinhas(
       const div: { linha?: number; idSsw?: string; tipo: string; detalhe: string }[] = dados.rejeitadas.map((x) => ({ linha: x.linha, idSsw: x.idSsw, tipo: "REJEITADA", detalhe: x.motivo }));
       const filiais = await tx.filial.findMany({ where: { empresaId } });
       for (const l of dados.validas) {
-        const filial = filiais.find((f) => norm(f.nome) === norm(l.filial));
-        if (!filial) { div.push({ linha: l.linha, idSsw: l.idSsw, tipo: "REJEITADA", detalhe: `Filial "${l.filial}" não cadastrada` }); continue; }
+        // A coluna "Filial" pode trazer o nome da filial na central ou a sigla da unidade no SSW (ex.: MGA).
+        const filial = filiais.find((f) => norm(f.nome) === norm(l.filial)) ?? filiais.find((f) => f.siglasSsw.some((s) => s.toUpperCase() === l.filial.trim().toUpperCase()));
+        if (!filial) { div.push({ linha: l.linha, idSsw: l.idSsw, tipo: "REJEITADA", detalhe: `Filial "${l.filial}" não cadastrada (nem como nome, nem como sigla do SSW)` }); continue; }
         const fornecedor = await tx.fornecedor.upsert({
           where: { empresaId_documento: { empresaId, documento: l.documentoFornecedor } },
           update: {}, create: { empresaId, nome: l.fornecedor, documento: l.documentoFornecedor },

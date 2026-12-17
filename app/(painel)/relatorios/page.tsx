@@ -1,3 +1,5 @@
+import { opcoesUnidades, whereUnidade, nomeUnidade } from "@/lib/dominio/filiais";
+import { OpcoesUnidade } from "@/components/seletor-unidade";
 import Link from "next/link";
 import { exigirPagina } from "@/lib/auth/sessao";
 import { db } from "@/lib/db";
@@ -20,7 +22,7 @@ export default async function Relatorios({ searchParams }: { searchParams: Promi
   const filtros = { de: sp.de || iso(somarDias(hoje, -90)), ate: sp.ate || iso(hoje), filial: sp.filial || "" };
   const [r, filiais] = await Promise.all([
     montarRelatorio(tipo, { empresaId: u.empresaId, filiais: u.filiais }, filtros),
-    db.filial.findMany({ where: { empresaId: u.empresaId, ...(u.filiais ? { id: { in: u.filiais } } : {}) }, orderBy: { nome: "asc" } }),
+    opcoesUnidades(u.empresaId, u.filiais),
   ]);
   const qs = new URLSearchParams({ ...filtros }).toString();
   const alinhaDir = (t?: string) => t === "moeda" || t === "numero" || t === "pct";
@@ -45,7 +47,7 @@ export default async function Relatorios({ searchParams }: { searchParams: Promi
                 <label className="text-sm"><span className="rotulo">Até</span><input type="date" name="ate" defaultValue={filtros.ate} className="campo" /></label>
               </>}
               <label className="text-sm"><span className="rotulo">Filial</span>
-                <select name="filial" defaultValue={filtros.filial} className="campo"><option value="">Todas</option>{filiais.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}</select></label>
+                <select name="filial" defaultValue={filtros.filial} className="campo"><OpcoesUnidade grupos={filiais} vazio="Todas" /></select></label>
               <Botao variante="secundario">Aplicar</Botao>
               <div className="ml-auto flex gap-2">
                 {(["xlsx", "csv", "pdf"] as const).map((f) => <BotaoLink key={f} variante="secundario" prefetch={false} href={`/api/relatorios/${tipo}?formato=${f}&${qs}`}>{f === "xlsx" ? "Excel" : f.toUpperCase()}</BotaoLink>)}
