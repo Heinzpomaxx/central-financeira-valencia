@@ -27,7 +27,7 @@ export default async function Bancos({ searchParams }: { searchParams: Promise<{
       <Flash sp={sp} />
       <Aviso tom="ambar" titulo="Como funciona hoje (MVP)">
         A central <b>não envia pagamentos ao banco e não movimenta dinheiro</b>. Você gera a remessa no internet banking como hoje e importa aqui o
-        <b> arquivo de retorno CNAB 240</b> do Bradesco (Multipag) ou o <b>extrato OFX</b> do Bradesco ou do Inter. Para o Inter, que não publica
+        <b> arquivo de retorno CNAB 240</b> do Bradesco (Multipag) ou o <b>extrato OFX</b> de qualquer banco (Bradesco, Inter, Sicoob, Sicredi). Para o Inter, que não publica
         retorno CNAB de pagamentos para conta PJ, use o extrato OFX ou o comprovante. A central reconhece cada pagamento pelo código
         &quot;seu número&quot; (exibido em cada pagamento programado) ou, na falta dele, por valor e data com um único candidato.
         A integração por API com o Bradesco e o Inter (somente leitura de extrato e comprovantes) fica para a fase 2, depois de contratada com cada banco.

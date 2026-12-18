@@ -24,6 +24,7 @@ export const NOME_ALERTA: Record<TipoAlerta, string> = {
   ACESSO_NEGADO: "Tentativa de acesso não autorizado",
   FERIADOS_NAO_CARREGADOS: "Feriados não carregados",
   LANCAMENTO_SSW_PENDENTE: "Lançamento do SSW sem vencimento",
+  SSW_PENDENTE_ANTIGA: "Parcelas antigas em aberto no SSW",
 };
 
 /**

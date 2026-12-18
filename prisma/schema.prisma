@@ -106,6 +106,7 @@ enum TipoAlerta {
   ACESSO_NEGADO
   FERIADOS_NAO_CARREGADOS
   LANCAMENTO_SSW_PENDENTE
+  SSW_PENDENTE_ANTIGA
 }
 
 enum Gravidade {
@@ -139,6 +140,7 @@ model Configuracao {
   diasSemConfirmacaoBanco    Int     @default(2)
   exigir2faPerfis            Perfil[] @default([ADMIN, DIRETORIA, GESTOR])
   fatorValorForaPadrao       Decimal @default(1.5) @db.Decimal(5, 2)
+  baixaPorConciliacaoSsw     Boolean @default(true) // relatório de despesas: parcela liquidada e conciliada no SSW baixa a conta
 }
 
 /// Pessoa jurídica do grupo (ex.: Transvalen, Transdelta, CNL Transportes). `Empresa` é o ambiente da central;
@@ -621,6 +623,7 @@ model LancamentoSsw {
   emissao             DateTime?             @db.Date
   entrada             DateTime?             @db.Date
   inclusao            DateTime              @db.Date
+  vencimento          DateTime?             @db.Date // informado pelo relatório de despesas do SSW (próxima parcela pendente)
   valor               Decimal               @db.Decimal(14, 2)
   itens               Int                   @default(1)
   situacao            SituacaoLancamentoSsw @default(PENDENTE)

@@ -15,7 +15,9 @@ import { sha256 } from "../cripto";
 import { dia, iso, diferencaDias, brl } from "../datas";
 import { confirmarPorBanco, rejeitarPagamento } from "../dominio/contas";
 
-export const BANCOS: Record<string, string> = { "237": "Bradesco", "077": "Banco Inter", "77": "Banco Inter" };
+export const BANCOS: Record<string, string> = {
+  "237": "Bradesco", "077": "Banco Inter", "77": "Banco Inter", "748": "Sicredi", "756": "Sicoob", // bancos que aparecem nos pagamentos do SSW
+};
 
 export type MovimentoLido = {
   data: Date; valor: number; descricao: string; codigoRef: string | null; ocorrencia: string | null;
@@ -147,7 +149,7 @@ export async function processarArquivoBancario(
   }
   const ehOfx = /OFXHEADER|<OFX>/i.test(texto);
   const lido = ehOfx ? { ...lerOfx(texto), avisos: [] as string[] } : lerCnab240(texto);
-  const nomeBanco = BANCOS[lido.banco] ?? (lido.banco || "Banco não identificado");
+  const nomeBanco = BANCOS[lido.banco] ?? BANCOS[lido.banco.replace(/^0+(?=\d)/, "")] ?? (lido.banco || "Banco não identificado");
   return db.$transaction(async (db) => {
   const arq = await db.arquivoBancario.create({
     data: { empresaId, tipo: ehOfx ? "OFX" : "CNAB240", banco: nomeBanco, nome, sha256: hash, enviadoPor: ator.nome ?? "?", resumo: {} },

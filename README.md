@@ -20,9 +20,10 @@ esteja resolvida.
 | Cadastro, aprovação, programação e baixa de contas | **Real** | Regras de segregação, alçadas, conferência dupla e evidência obrigatória |
 | Lembretes, escalonamento, feriados e alertas | **Real** | Rodam no `worker`, mesmo sem ninguém com a central aberta |
 | Importação de planilha exportada do SSW (Excel/CSV) | **Real** | Caminho oficial do MVP. Não duplica, detecta alterações e divergências |
+| Relatório de Despesas do SSW (ssw0099, .sswweb) | **Real** (formato conferido com arquivo real) | Fonte principal: vencimento, parcelas e situação de cada parcela. A leitura confere a soma com os totais do próprio relatório |
 | Relatório 677 do SSW (.sswweb) | **Real** (formato conferido com arquivo real) | Sem vencimento no arquivo: os lançamentos entram numa fila para informar o vencimento |
 | Sincronização automática com o SSW | **SIMULADA** | Não encontramos API pública de contas a pagar do SSW. O simulador demonstra o comportamento (inclusive falhas) e vem **desligado** na instalação de produção |
-| Retorno CNAB 240 (Bradesco) e extrato OFX (Bradesco e Inter) | **Real** (leitura de arquivo) | Layout e códigos de ocorrência conferidos com o manual Multipag 240 do Bradesco (segmentos A, J, N e O). O Inter não publica retorno CNAB de pagamentos para conta PJ: confirme pagamentos do Inter pelo OFX ou comprovante. Teste com um retorno real antes de usar em produção |
+| Retorno CNAB 240 (Bradesco) e extrato OFX (qualquer banco: Bradesco, Inter, Sicoob, Sicredi) | **Real** (leitura de arquivo) | Layout e códigos de ocorrência conferidos com o manual Multipag 240 do Bradesco (segmentos A, J, N e O). O Inter não publica retorno CNAB de pagamentos para conta PJ: confirme pagamentos do Inter pelo OFX ou comprovante. Teste com um retorno real antes de usar em produção |
 | Gerador de arquivos bancários de teste | **FICTÍCIO** | Só aparece com `DEMO=true` |
 | API bancária (Bradesco/Inter) | Fase 2 | Somente leitura (extrato e comprovantes), depois de contratada com cada banco |
 | E-mail | Real com SMTP; **SIMULADO** sem SMTP | Sem `SMTP_HOST`, os e-mails ficam visíveis em *Saúde do sistema* |
@@ -39,6 +40,30 @@ A lista de WebAPIs e webservices do SSW da Valência **não tem nenhum serviço 
 - Os demais são rastreamento, coleta, cotação, CT-e, ocorrências, etiquetas e abastecimento.
 
 Por isso a importação de planilha exportada do SSW continua sendo o caminho principal.
+
+### Relatório de Despesas do SSW (ssw0099)
+
+É o arquivo principal. Em *Integração SSW › Importar*, escolha o `.sswweb` do "RELATORIO DE DESPESAS". É um relatório
+de largura fixa (ISO-8859-1, com quebras de página e resumos no fim), com **uma linha por parcela** (`1234-01` =
+lançamento 1234, parcela 01): evento, histórico, fornecedor, nota, valor, **vencimento**, previsão de pagamento,
+unidade e **situação** (PEND, LIQU, CANC). A parcela liquidada traz uma segunda linha com banco, agência, conta, forma de
+liquidação, data do extrato e se foi conciliada. O que a central faz:
+
+- **confere a leitura com os totais do próprio relatório** (pendente, liquidado e total de despesas). Se não bater
+  (arquivo cortado ou layout mudou), recusa o arquivo inteiro e abre alerta;
+- parcela **pendente** com fornecedor de verdade vira conta (`GRU-12345-01`), no fluxo normal de alçadas e avisos;
+- pendente que **venceu antes da data escolhida** (padrão: 30 dias atrás) não vira conta: entra numa lista de
+  divergências e num alerta, para alguém dar baixa no SSW ou lançar na central;
+- pendente com **CPF/CNPJ genérico** (`DIVERSOS`) não vira conta sozinha: vai para a fila do 677 já com o vencimento;
+- parcela **liquidada e conciliada** de uma conta aberta na central dá baixa nela, com banco e data do extrato como
+  evidência e registro na auditoria. Dá para desligar em *Configurações › Parâmetros*; desligado, só avisa;
+- parcela **cancelada** de conta aberta só avisa (cancelar é decisão de alguém);
+- parcela paga ou cancelada que nunca esteve na central fica só como histórico (não cria conta);
+- liga a fila do 677: lançamento que virou conta fica "virou conta"; o que o SSW mostra pago ou cancelado sai da fila;
+- o nome do fornecedor vem cortado (11 letras) nesse relatório; o 677 completa o nome no cadastro.
+
+Reimportar o mesmo arquivo não duplica nada; mudanças de valor ou vencimento no SSW atualizam a conta e aparecem como
+divergência.
 
 ### Relatório 677 do SSW (produtos do contas a pagar)
 

@@ -245,7 +245,7 @@ export async function importarLinhas(
   }
 }
 
-async function falhaImportacao(db: DbLike, empresaId: string, importacaoId: string, erro: string) {
+export async function falhaImportacao(db: DbLike, empresaId: string, importacaoId: string, erro: string) {
   await db.importacao.update({ where: { id: importacaoId }, data: { sucesso: false, erro, finalizadaEm: new Date() } });
   const ultima = await db.importacao.findFirst({ where: { empresaId, sucesso: true }, orderBy: { finalizadaEm: "desc" } });
   await abrirAlerta(db, {

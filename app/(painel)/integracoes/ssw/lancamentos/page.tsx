@@ -104,7 +104,8 @@ export default async function LancamentosSsw({ searchParams }: { searchParams: P
                 <div className="text-right">
                   <p className="font-semibold tabular-nums">{brl(l.valor)}</p>
                   <p className="text-xs text-slate-500">{l.sigla} {l.numero} · {l.filialId ? nomeFilial.get(l.filialId) : <span className="text-amber-700">sem filial</span>} · lançado {fmtDia(l.inclusao)}
-                    {aba === "PENDENTE" && idade > 3 && <> · <span className={idade > 10 ? "font-semibold text-red-700" : "text-amber-700"}>há {idade} dias sem vencimento</span></>}</p>
+                    {aba === "PENDENTE" && l.vencimento && <> · <span className="font-semibold text-marinho-700 dark:text-marinho-200">vence {fmtDia(l.vencimento)} (relatório de despesas)</span></>}
+                    {aba === "PENDENTE" && !l.vencimento && idade > 3 && <> · <span className={idade > 10 ? "font-semibold text-red-700" : "text-amber-700"}>há {idade} dias sem vencimento</span></>}</p>
                 </div>
               </div>
               {aba === "VINCULADO" && conta && <p className="mt-1 text-sm"><Link href={`/contas/${conta.id}`} className="font-semibold text-marinho-700 underline dark:text-marinho-200">Abrir a conta</Link> · vence {fmtDia(conta.vencimento)}</p>}
@@ -114,7 +115,7 @@ export default async function LancamentosSsw({ searchParams }: { searchParams: P
                   <summary className="cursor-pointer text-sm font-semibold text-marinho-700 dark:text-marinho-200">Informar vencimento e criar a conta</summary>
                   <form action={criarConta} className="mt-2 grid gap-2 rounded-lg bg-slate-50 p-3 md:grid-cols-4 dark:bg-marinho-900/50">
                     <input type="hidden" name="id" value={l.id} /><input type="hidden" name="voltar" value={voltar} />
-                    <label><span className="rotulo">Vencimento</span><input type="date" name="vencimento" required min={iso(l.inclusao)} className="campo" /></label>
+                    <label><span className="rotulo">Vencimento</span><input type="date" name="vencimento" required min={iso(l.inclusao)} defaultValue={l.vencimento ? iso(l.vencimento) : undefined} className="campo" /></label>
                     <label><span className="rotulo">Categoria</span>
                       <select name="categoriaId" required defaultValue={sugerida?.id ?? ""} className="campo"><option value="" disabled>Escolha…</option>{categorias.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></label>
                     <label><span className="rotulo">Valor</span><input name="valor" defaultValue={Number(l.valor).toFixed(2).replace(".", ",")} className="campo tabular-nums" /></label>

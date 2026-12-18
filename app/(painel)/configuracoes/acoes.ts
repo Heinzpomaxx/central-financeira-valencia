@@ -146,7 +146,7 @@ export async function salvarParametros(fd: FormData) {
     limiteConferenciaDupla: valor(t(fd, "limiteConferenciaDupla")), limiteConcentracaoDia: valor(t(fd, "limiteConcentracaoDia")),
     horaLimiteImportacaoSsw: Number(t(fd, "horaLimiteImportacaoSsw")), diasSemDocumentoAlerta: Number(t(fd, "diasSemDocumentoAlerta")),
     diasSemConfirmacaoBanco: Number(t(fd, "diasSemConfirmacaoBanco")), fatorValorForaPadrao: valor(t(fd, "fatorValorForaPadrao")),
-    exigir2faPerfis: exigir,
+    exigir2faPerfis: exigir, baixaPorConciliacaoSsw: fd.get("baixaPorConciliacaoSsw") === "on",
   };
   if (!dados.diasLembrete.includes(0)) volta("parametros", "erro", "Os lembretes precisam incluir o dia do vencimento (0).");
   if (Object.values(dados).some((v) => typeof v === "number" && !(v >= 0))) volta("parametros", "erro", "Algum número ficou inválido.");

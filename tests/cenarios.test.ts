@@ -20,6 +20,8 @@ import { decodificar, importarRelatorio677, criarContaDoLancamento, ignorarLanca
 import { arquivo677, item, cnpjFicticio } from "./fixtures/ssw677";
 import { reatribuirLancamentosSsw, whereUnidade, cnpjSugeridoPeloSsw, PREFIXO_EMPRESA } from "@/lib/dominio/filiais";
 import { whereContas } from "@/lib/consultas";
+import { importarRelatorioDespesas } from "@/lib/integracoes/ssw-despesas";
+import { relatorioDespesas, type ParcelaFicticia } from "./fixtures/ssw-despesas";
 
 let E = "";
 let U: Record<string, string> = {};
@@ -517,5 +519,109 @@ describe("Empresas do grupo e CNPJ da unidade", () => {
     expect(await db.conta.count({ where: { empresaId: E, ...whereUnidade([F.Guarulhos], F["Transdelta Guarulhos"]) } })).toBe(0);
     expect(await db.conta.count({ where: { empresaId: E, ...whereUnidade([F.Guarulhos], `${PREFIXO_EMPRESA}${tdG.id}`) } })).toBe(0);
     expect(await db.conta.count({ where: whereContas(E, null, { filial: `${PREFIXO_EMPRESA}${tdG.id}`, situacao: "TODAS" }) })).toBe(1);
+  });
+});
+
+describe("Relatório de despesas do SSW", () => {
+  const ddmmaa = (d: Date) => `${iso(d).slice(8, 10)}/${iso(d).slice(5, 7)}/${iso(d).slice(2, 4)}`;
+  const base = { evento: "5409 MANUTENCAO DE FROTA", historico: "SERVICO FICTICIO", doc: "11444777000161", nome: "OFICINA DIESEL FICTICIA" };
+  const pag = (d: Date, conciliado = true) => ({ banco: "748", agencia: "999", conta: "11223", forma: "TRANSF", bomPara: ddmmaa(d), extrato: ddmmaa(d), conciliado });
+  const desde = () => somarDias(hoje, -30);
+  const importar = (ps: ParcelaFicticia[]) => importarRelatorioDespesas(E, ator("Juliana"), "despesas-ficticio.sswweb", relatorioDespesas(ps, { porPagina: 2 }).toString("latin1"), { vencidasDesde: desde() });
+  const P = {
+    a: { ...base, num: "880101", parcela: 1, nf: "9101", valor: 1500, venc: ddmmaa(somarDias(hoje, 10)), uni: "GRU", sit: "PEND" } as ParcelaFicticia,
+    b1: { ...base, num: "880102", parcela: 1, nf: "9102", valor: 800, venc: ddmmaa(somarDias(hoje, 20)), uni: "MGA", sit: "PEND" } as ParcelaFicticia,
+    b2: { ...base, num: "880102", parcela: 2, nf: "9102", valor: 800, venc: ddmmaa(somarDias(hoje, 50)), uni: "MGA", sit: "PEND" } as ParcelaFicticia,
+    antiga: { ...base, num: "880103", parcela: 1, nf: "9103", valor: 444, venc: ddmmaa(somarDias(hoje, -60)), uni: "GRU", sit: "PEND" } as ParcelaFicticia,
+    generica: { ...base, num: "880104", parcela: 1, nf: "9104", doc: "11111111111", nome: "DIVERSOS", valor: 90, venc: ddmmaa(somarDias(hoje, 5)), uni: "LDA", sit: "PEND" } as ParcelaFicticia,
+    paga: { ...base, num: "880105", parcela: 1, nf: "9105", valor: 70, venc: ddmmaa(somarDias(hoje, -3)), uni: "GRU", sit: "LIQU", pag: pag(somarDias(hoje, -3)) } as ParcelaFicticia,
+    cancelada: { ...base, num: "880106", parcela: 1, nf: "9106", valor: 60, venc: ddmmaa(somarDias(hoje, 3)), uni: "GRU", sit: "CANC" } as ParcelaFicticia,
+    antigaConta: { ...base, num: "880107", parcela: 1, nf: "9107", valor: 333, venc: ddmmaa(somarDias(hoje, 15)), uni: "MGA", sit: "PEND" } as ParcelaFicticia,
+  };
+  let r: Awaited<ReturnType<typeof importarRelatorioDespesas>>;
+
+  beforeAll(async () => {
+    // Fila do 677: um lançamento pendente que o SSW mostra pago, e um genérico que ficou no histórico por ser "antigo"
+    await importarRelatorio677(E, ator("Juliana"), "677-despesas.sswweb", decodificar(arquivo677([
+      item({ sigla: "GRU", numero: "880105", doc: "11.444.777/0001-61", nome: "OFICINA DIESEL FICTICIA LTDA", evento: "5409 - MANUTENCAO DE FROTA", inclusao: ddmmaa(somarDias(hoje, -4)), nf: "9105", valor: "70,00" }),
+      item({ sigla: "LDA", numero: "880104", doc: "111.111.111-11", nome: "DIVERSOS", evento: "1000 - CHAPA OPERACAO", inclusao: ddmmaa(somarDias(hoje, -90)), nf: "9104", valor: "90,00" }),
+      item({ sigla: "GRU", numero: "880101", doc: "11.444.777/0001-61", nome: "OFICINA DIESEL FICTICIA LTDA", evento: "5409 - MANUTENCAO DE FROTA", inclusao: ddmmaa(somarDias(hoje, -2)), nf: "9101", valor: "1.500,00" }),
+    ])), somarDias(hoje, -30));
+    // Conta criada antes pela fila do 677, com o ID antigo (sem parcela)
+    await criarConta(db, ator("Marcos"), { empresaId: E, filialId: F["Maringá"], fornecedorId: FORN, categoriaId: CAT["Pedágio"], descricao: "Criada pela fila do 677",
+      valor: 333, vencimento: somarDias(hoje, 15), idSsw: "MGA-880107", origem: "SSW" }, { ignorarDuplicidade: true });
+    r = await importar(Object.values(P));
+  });
+
+  it("parcela pendente vira conta com vencimento; antiga e genérica não; paga e cancelada ficam só no histórico", async () => {
+    expect(r).toMatchObject({ contasNovas: 3, pendentesAntigas: 1, genericos: 1, historico: 2, inalteradas: 1 });
+    const contas = await db.conta.findMany({ where: { empresaId: E, idSsw: { in: ["GRU-880101-01", "MGA-880102-01", "MGA-880102-02", "MGA-880107-01"] } }, orderBy: { idSsw: "asc" } });
+    expect(contas.map((c) => [c.idSsw, iso(c.vencimento), c.parcela, c.totalParcelas])).toEqual([
+      ["GRU-880101-01", iso(somarDias(hoje, 10)), 1, 1], ["MGA-880102-01", iso(somarDias(hoje, 20)), 1, 2],
+      ["MGA-880102-02", iso(somarDias(hoje, 50)), 2, 2], ["MGA-880107-01", iso(somarDias(hoje, 15)), 1, 1],
+    ]);
+    expect(contas[0].filialId).toBe(F.Guarulhos);
+    expect(await db.conta.count({ where: { idSsw: "MGA-880107" } })).toBe(0); // ID antigo adotado, sem duplicar
+    expect(await db.conta.count({ where: { idSsw: { in: ["GRU-880103-01", "LDA-880104-01", "GRU-880105-01", "GRU-880106-01"] } } })).toBe(0);
+    const div = await db.divergenciaImportacao.findMany({ where: { importacaoId: r.importacaoId } });
+    expect(div.find((d) => d.tipo === "PENDENTE_ANTIGA_SSW")?.idSsw).toBe("GRU-880103-01");
+    expect((await db.alerta.findUniqueOrThrow({ where: { chave: `ssw-despesas:antigas:${E}` } })).resolvidoEm).toBeNull();
+  });
+
+  it("acerta a fila do 677: liga à conta, encerra o que foi pago e devolve o genérico com o vencimento", async () => {
+    const fila = Object.fromEntries((await db.lancamentoSsw.findMany({ where: { empresaId: E, numero: { in: ["880101", "880104", "880105"] } } })).map((l) => [l.numero, l]));
+    expect(fila["880101"].situacao).toBe("VINCULADO");
+    expect(fila["880105"]).toMatchObject({ situacao: "HISTORICO", motivo: "Liquidado no SSW (relatório de despesas)" });
+    expect(fila["880104"].situacao).toBe("PENDENTE");
+    expect(iso(fila["880104"].vencimento!)).toBe(iso(somarDias(hoje, 5)));
+    expect(r).toMatchObject({ filaVinculada: 1, filaEncerrada: 1, filaReaberta: 1 });
+  });
+
+  it("reimportar o mesmo arquivo não muda nada", async () => {
+    const r2 = await importar(Object.values(P));
+    expect(r2).toMatchObject({ contasNovas: 0, contasAlteradas: 0, baixadas: 0, filaVinculada: 0, filaEncerrada: 0, filaReaberta: 0 });
+  });
+
+  it("quando o SSW liquida e concilia, baixa a conta com essa evidência; alteração e cancelamento viram aviso", async () => {
+    const extrato = somarDias(hoje, -1);
+    const r3 = await importar([
+      { ...P.a, sit: "LIQU", pag: pag(extrato) },
+      { ...P.b1, valor: 850 },
+      { ...P.b2, sit: "CANC" },
+      P.antigaConta,
+    ]);
+    expect(r3).toMatchObject({ baixadas: 1, contasAlteradas: 1, canceladasNoSsw: 1 });
+    const a = await db.conta.findFirstOrThrow({ where: { idSsw: "GRU-880101-01" }, include: { pagamentos: true } });
+    expect(a.situacao).toBe("PAGA");
+    expect(a.pagamentos[0]).toMatchObject({ situacao: "CONFIRMADO", evidencia: "SSW_CONCILIADO", banco: "Sicredi" });
+    expect(iso(a.pagamentos[0].dataEfetiva!)).toBe(iso(extrato));
+    expect(await db.auditoria.count({ where: { acao: "BAIXA_POR_EVIDENCIA_EXTERNA", entidadeId: a.id } })).toBe(1);
+    expect(Number((await db.conta.findFirstOrThrow({ where: { idSsw: "MGA-880102-01" } })).valor)).toBe(850);
+    expect((await db.conta.findFirstOrThrow({ where: { idSsw: "MGA-880102-02" } })).situacao).not.toBe("CANCELADA"); // cancelar é decisão de alguém
+    const tipos = (await db.divergenciaImportacao.findMany({ where: { importacaoId: r3.importacaoId } })).map((d) => d.tipo);
+    expect(tipos).toEqual(expect.arrayContaining(["ALTERADA", "CANCELADA_NO_SSW", "PAGA_SEM_APROVACAO"]));
+  });
+
+  it("pago a menor no SSW não encerra a conta", async () => {
+    const r5 = await importar([{ ...P.antigaConta, sit: "LIQU", pag: { ...pag(hoje), valor: 300 } }]);
+    expect(r5).toMatchObject({ baixadas: 0, pagasNoSswSemBaixa: 1 });
+    expect((await db.conta.findFirstOrThrow({ where: { idSsw: "MGA-880107-01" } })).situacao).not.toBe("PAGA");
+    expect((await db.divergenciaImportacao.findMany({ where: { importacaoId: r5.importacaoId } })).map((d) => d.tipo)).toContain("PAGA_A_MENOR_NO_SSW");
+  });
+
+  it("com a baixa automática desligada, só avisa", async () => {
+    await db.configuracao.update({ where: { empresaId: E }, data: { baixaPorConciliacaoSsw: false } });
+    const r4 = await importar([{ ...P.antigaConta, sit: "LIQU", pag: pag(hoje) }]);
+    expect(r4).toMatchObject({ baixadas: 0, pagasNoSswSemBaixa: 1 });
+    expect((await db.conta.findFirstOrThrow({ where: { idSsw: "MGA-880107-01" } })).situacao).not.toBe("PAGA");
+    await db.configuracao.update({ where: { empresaId: E }, data: { baixaPorConciliacaoSsw: true } });
+  });
+
+  it("arquivo que não confere com os totais é recusado inteiro e abre alerta", async () => {
+    const texto = relatorioDespesas([P.a], { ajustarTotal: 1 }).toString("latin1");
+    await expect(importarRelatorioDespesas(E, ator("Juliana"), "cortado.sswweb", texto, { vencidasDesde: desde() })).rejects.toThrow(/não confere/);
+    const imp = await db.importacao.findFirstOrThrow({ where: { empresaId: E, arquivo: "cortado.sswweb" } });
+    expect(imp.sucesso).toBe(false);
+    expect(await db.alerta.count({ where: { empresaId: E, tipo: "SSW_FALHA", chave: `ssw-falha:${imp.id}`, resolvidoEm: null } })).toBe(1);
   });
 });
