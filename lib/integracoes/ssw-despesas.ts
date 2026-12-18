@@ -168,6 +168,7 @@ export function lerRelatorioDespesas(texto: string): {
     if (/^R E S U M O/.test(l)) atual = null;
   }
   if (!totais) throw new Error("O resumo final (linha TOTAL) não está no arquivo. Exporte o relatório completo, até a última página.");
+  if (totalDespesas === null) throw new Error("A linha \"TOTAL DESPESAS\" não está no arquivo. Exporte o relatório completo, até a última página.");
   totais.despesas = totalDespesas;
 
   // Conferência com os totais do próprio relatório
@@ -175,7 +176,7 @@ export function lerRelatorioDespesas(texto: string): {
   const erros: string[] = [];
   if (Math.abs(soma("PEND") - totais.pendente) > 0.01) erros.push(`pendentes somam ${brl(soma("PEND"))}, o relatório diz ${brl(totais.pendente)}`);
   if (Math.abs(soma("LIQU") - totais.liquidado) > 0.01) erros.push(`liquidadas somam ${brl(soma("LIQU"))}, o relatório diz ${brl(totais.liquidado)}`);
-  if (totalDespesas !== null && Math.abs(soma("PEND") + soma("LIQU") + soma("CANC") - totalDespesas) > 0.01) {
+  if (Math.abs(soma("PEND") + soma("LIQU") + soma("CANC") - totalDespesas) > 0.01) {
     erros.push(`todas as parcelas somam ${brl(soma("PEND") + soma("LIQU") + soma("CANC"))}, o relatório diz ${brl(totalDespesas)}`);
   }
   if (avisos.length) erros.push(`${avisos.length} linha(s) ilegível(is): ${avisos.slice(0, 3).join(" ")}`);
@@ -357,15 +358,23 @@ async function gravar(
     }
     // LIQU
     const pg = p.pagamento;
+    const pago = pg ? pg.valor || p.valorFinal : 0;
+    if (pg && pago + 0.005 < Number(conta.valor)) {
+      // Pago a menor: não baixa (pode haver saldo em aberto), igual à confirmação pelo banco
+      res.pagasNoSswSemBaixa++;
+      div.push({ tipo: "PAGA_A_MENOR_NO_SSW", idSsw: id, linha: p.linha,
+        detalhe: `Liquidada no SSW por ${brl(pago)}, mas a conta na central é de ${brl(Number(conta.valor))}. Conta mantida em aberto: confira se há saldo a pagar.` });
+      continue;
+    }
     if (baixaPorConciliacao && pg?.conciliado && pg.dataExtrato) {
       const semAprovacao = conta.situacao === "AGUARDANDO_APROVACAO";
       await registrarBaixaExterna(tx, ator, conta.id, {
-        banco: nomeBancoSsw(pg.banco), valorPago: pg.valor || p.valorFinal, dataEfetiva: pg.dataExtrato, dataProgramada: pg.bomPara ?? pg.dataExtrato,
+        banco: nomeBancoSsw(pg.banco), valorPago: pago, dataEfetiva: pg.dataExtrato, dataProgramada: pg.bomPara ?? pg.dataExtrato,
         evidencia: "SSW_CONCILIADO",
         detalhe: `${nomeBancoSsw(pg.banco)} ag. ${pg.agencia} cc ${pg.conta}, ${pg.forma.toLowerCase()}, extrato de ${fmtDia(pg.dataExtrato)}, conciliado no SSW`,
       });
       res.baixadas++;
-      if (semAprovacao) div.push({ tipo: "PAGA_SEM_APROVACAO", idSsw: id, linha: p.linha, detalhe: `Paga no SSW (${brl(pg.valor || p.valorFinal)} em ${fmtDia(pg.dataExtrato)}) antes da aprovação na central.` });
+      if (semAprovacao) div.push({ tipo: "PAGA_SEM_APROVACAO", idSsw: id, linha: p.linha, detalhe: `Paga no SSW (${brl(pago)} em ${fmtDia(pg.dataExtrato)}) antes da aprovação na central.` });
     } else {
       res.pagasNoSswSemBaixa++;
       div.push({ tipo: "PAGA_NO_SSW", idSsw: id, linha: p.linha,

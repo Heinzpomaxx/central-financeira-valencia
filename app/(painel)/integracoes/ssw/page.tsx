@@ -20,6 +20,7 @@ const NOME_DIV: Record<string, { rotulo: string; tom: "vermelho" | "ambar" | "az
   FORNECEDOR_GENERICO: { rotulo: "Fornecedor genérico no SSW", tom: "ambar" },
   PENDENTE_ANTIGA_SSW: { rotulo: "Em aberto no SSW há tempo", tom: "ambar" },
   PAGA_SEM_APROVACAO: { rotulo: "Paga sem aprovação na central", tom: "vermelho" },
+  PAGA_A_MENOR_NO_SSW: { rotulo: "Paga a menor no SSW", tom: "vermelho" },
   PARCELAS_SSW: { rotulo: "Parcelas diferentes no SSW", tom: "ambar" },
 };
 const NOME_ORIGEM: Record<string, string> = { SSW_PLANILHA: "Planilha", SSW_677: "Relatório 677", SSW_DESPESAS: "Relatório de despesas", SSW_SIMULADOR: "Sincronização automática" };

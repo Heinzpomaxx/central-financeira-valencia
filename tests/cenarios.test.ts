@@ -602,6 +602,13 @@ describe("Relatório de despesas do SSW", () => {
     expect(tipos).toEqual(expect.arrayContaining(["ALTERADA", "CANCELADA_NO_SSW", "PAGA_SEM_APROVACAO"]));
   });
 
+  it("pago a menor no SSW não encerra a conta", async () => {
+    const r5 = await importar([{ ...P.antigaConta, sit: "LIQU", pag: { ...pag(hoje), valor: 300 } }]);
+    expect(r5).toMatchObject({ baixadas: 0, pagasNoSswSemBaixa: 1 });
+    expect((await db.conta.findFirstOrThrow({ where: { idSsw: "MGA-880107-01" } })).situacao).not.toBe("PAGA");
+    expect((await db.divergenciaImportacao.findMany({ where: { importacaoId: r5.importacaoId } })).map((d) => d.tipo)).toContain("PAGA_A_MENOR_NO_SSW");
+  });
+
   it("com a baixa automática desligada, só avisa", async () => {
     await db.configuracao.update({ where: { empresaId: E }, data: { baixaPorConciliacaoSsw: false } });
     const r4 = await importar([{ ...P.antigaConta, sit: "LIQU", pag: pag(hoje) }]);

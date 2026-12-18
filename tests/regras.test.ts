@@ -270,6 +270,7 @@ describe("Relatório de despesas do SSW (ssw0099)", () => {
     expect(() => lerRelatorioDespesas(relatorioDespesas(parcelas, { ajustarTotal: 0.5 }).toString("latin1"))).toThrow(/não confere/);
     const cortado = texto().split("R E S U M O")[0];
     expect(() => lerRelatorioDespesas(cortado)).toThrow(/resumo final/);
+    expect(() => lerRelatorioDespesas(relatorioDespesas(parcelas, { semTotalDespesas: true }).toString("latin1"))).toThrow(/TOTAL DESPESAS/);
   });
 
   it("documento do SSW: CNPJ, CPF com zeros à esquerda e genérico", () => {

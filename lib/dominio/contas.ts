@@ -345,6 +345,7 @@ export async function registrarBaixaExterna(
 ) {
   const conta = await db.conta.findUniqueOrThrow({ where: { id: contaId } });
   if (!SITUACOES_ABERTAS.includes(conta.situacao)) throw new RegraNegocio("Conta já encerrada.");
+  if (p.valorPago + 0.005 < Number(conta.valor)) throw new RegraNegocio("Valor pago menor que o da conta: a baixa externa não encerra conta com saldo.");
   const aberto = await db.pagamento.findFirst({ where: { contaId, situacao: { in: ["PROGRAMADO", "ENVIADO_BANCO"] } }, orderBy: { criadoEm: "desc" } });
   const pg = aberto ?? await db.pagamento.create({
     data: { contaId, codigo: novoCodigoPagamento(), banco: p.banco, dataProgramada: p.dataProgramada, valorProgramado: conta.valor, criadoPorId: ator.id },

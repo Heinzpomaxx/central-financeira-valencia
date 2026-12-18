@@ -45,7 +45,7 @@ export function linhaParcela(p: ParcelaFicticia): string[] {
 }
 
 /** Monta o arquivo como o SSW exporta (ISO-8859-1, CRLF, quebra de página com form feed e o resumo final). */
-export function relatorioDespesas(parcelas: ParcelaFicticia[], o: { porPagina?: number; ajustarTotal?: number } = {}): Buffer {
+export function relatorioDespesas(parcelas: ParcelaFicticia[], o: { porPagina?: number; ajustarTotal?: number; semTotalDespesas?: boolean } = {}): Buffer {
   const porPagina = o.porPagina ?? 50;
   const linhas: string[] = [""];
   let pagina = 1;
@@ -59,7 +59,7 @@ export function relatorioDespesas(parcelas: ParcelaFicticia[], o: { porPagina?: 
   const soma = (s: string) => parcelas.filter((p) => p.sit === s).reduce((a, p) => a + p.valor, 0);
   const pend = soma("PEND") + (o.ajustarTotal ?? 0), liqu = soma("LIQU"), canc = soma("CANC");
   const conc = parcelas.filter((p) => p.sit === "LIQU" && p.pag && p.pag.conciliado !== false).reduce((a, p) => a + p.valor, 0);
-  linhas.push(REGUA, `TOTAL DESPESAS: ${brl(pend + liqu + canc)} - TOTAL LIQUIDADOS: ${brl(liqu)} - TOTAL CHEQUES NAO CONCILIADOS: 0,00 - TOTAL PAGFOR: 0,00`, REGUA,
+  linhas.push(REGUA, o.semTotalDespesas ? "" : `TOTAL DESPESAS: ${brl(pend + liqu + canc)} - TOTAL LIQUIDADOS: ${brl(liqu)} - TOTAL CHEQUES NAO CONCILIADOS: 0,00 - TOTAL PAGFOR: 0,00`, REGUA,
     "PEND: Pendente, LIQU: Liquidado.", "\f", ...cabecalho(++pagina).slice(0, 3),
     "R E S U M O - POR PREVISAO DE PAGAMENTO              Valores em REAIS",
     "--------+---------------+--------------+--------------+--------------",
