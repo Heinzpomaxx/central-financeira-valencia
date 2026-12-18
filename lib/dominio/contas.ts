@@ -336,6 +336,26 @@ async function baixarConta(db: DbLike, ator: Ator, pagamentoId: string, valorPag
 }
 
 /**
+ * Baixa com evidência de outro sistema (ex.: parcela liquidada e conciliada com o extrato no SSW).
+ * Não movimenta dinheiro: registra que o pagamento já aconteceu. Usa o pagamento em aberto da conta, se houver.
+ */
+export async function registrarBaixaExterna(
+  db: DbLike, ator: Ator & { id: string }, contaId: string,
+  p: { banco: string; valorPago: number; dataEfetiva: Date; dataProgramada: Date; evidencia: string; detalhe: string },
+) {
+  const conta = await db.conta.findUniqueOrThrow({ where: { id: contaId } });
+  if (!SITUACOES_ABERTAS.includes(conta.situacao)) throw new RegraNegocio("Conta já encerrada.");
+  const aberto = await db.pagamento.findFirst({ where: { contaId, situacao: { in: ["PROGRAMADO", "ENVIADO_BANCO"] } }, orderBy: { criadoEm: "desc" } });
+  const pg = aberto ?? await db.pagamento.create({
+    data: { contaId, codigo: novoCodigoPagamento(), banco: p.banco, dataProgramada: p.dataProgramada, valorProgramado: conta.valor, criadoPorId: ator.id },
+  });
+  await db.pagamento.update({ where: { id: pg.id }, data: { confirmadoPorId: ator.id } });
+  await baixarConta(db, ator, pg.id, p.valorPago, p.dataEfetiva, p.evidencia);
+  await auditar(db, ator, "BAIXA_POR_EVIDENCIA_EXTERNA", "Conta", contaId, { situacao: conta.situacao }, { evidencia: p.evidencia, detalhe: p.detalhe, valorPago: p.valorPago, dataEfetiva: iso(p.dataEfetiva) });
+  return pg.id;
+}
+
+/**
  * Confirmação manual com comprovante anexado. Acima do limite de conferência dupla,
  * a conta só vira Paga quando outra pessoa conferir.
  */

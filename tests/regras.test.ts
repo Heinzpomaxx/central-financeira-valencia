@@ -9,6 +9,8 @@ import { cnpjValido, cpfValido } from "@/lib/documentos";
 import { decodificar, ehRelatorio677, lerRelatorio677 } from "@/lib/integracoes/ssw677";
 import { arquivo677, item } from "./fixtures/ssw677";
 import { resolverFilialSsw, nomeUnidade, PREFIXO_EMPRESA } from "@/lib/dominio/filiais";
+import { lerRelatorioDespesas, ehRelatorioDespesas, documentoDoSsw } from "@/lib/integracoes/ssw-despesas";
+import { relatorioDespesas, type ParcelaFicticia } from "./fixtures/ssw-despesas";
 import { canonico } from "@/lib/auditoria";
 import { dia, iso } from "@/lib/datas";
 
@@ -235,5 +237,44 @@ describe("Unidade do SSW → filial", () => {
     expect(nomeUnidade(g, `${PREFIXO_EMPRESA}g1`)).toBe("Transvalen (todas as filiais)");
     expect(nomeUnidade(g, "a")).toBe("Transvalen Londrina");
     expect(nomeUnidade(g, "zzz")).toBeNull();
+  });
+});
+
+describe("Relatório de despesas do SSW (ssw0099)", () => {
+  const base = { evento: "5103 FRETE COLETA/ENTREGA", historico: "COLETA FICTICIA", nf: "4410", uni: "GRU" };
+  const parcelas: ParcelaFicticia[] = [
+    { ...base, num: "90001", parcela: 1, doc: "11444777000161", nome: "OFICINA DIESEL FICTICIA", valor: 1234.56, venc: "10/01/27", sit: "PEND" },
+    { ...base, num: "90002", parcela: 1, doc: "52998224725", nome: "JOSE FICTICIO", valor: 300, venc: "05/12/26", sit: "LIQU",
+      pag: { banco: "756", agencia: "4321", conta: "98765", forma: "DINHEIRO", bomPara: "06/12/26", extrato: "06/12/26" } },
+    { ...base, num: "90003", parcela: 2, doc: "11111111111", nome: "DIVERSOS", valor: 50, venc: "20/12/26", sit: "CANC" },
+    { ...base, num: "90004", parcela: 1, doc: "11222333000181", nome: "FORNECEDOR TESTE", valor: 2000, venc: "01/12/26", sit: "LIQU",
+      pag: { banco: "77", agencia: "1", conta: "******", forma: "TRANSF", fav: "11222333000181 FORNECEDOR", bomPara: "02/12/26", extrato: "01/12/26" } },
+  ];
+  const texto = () => relatorioDespesas(parcelas, { porPagina: 1 }).toString("latin1");
+
+  it("lê parcela, vencimento, situação e a linha de pagamento, mesmo depois da quebra de página", () => {
+    expect(ehRelatorioDespesas(texto())).toBe(true);
+    const r = lerRelatorioDespesas(texto());
+    expect(r.parcelas).toHaveLength(4);
+    expect(r.parcelas[0]).toMatchObject({ sigla: "GRU", numero: "90001", parcela: 1, documento: "11444777000161", documentoValido: true, valorFinal: 1234.56, situacao: "PEND", eventoCodigo: "5103", pagamento: null });
+    expect(r.parcelas[0].vencimento.toISOString().slice(0, 10)).toBe("2027-01-10");
+    expect(r.parcelas[1]).toMatchObject({ documento: "52998224725", documentoValido: true }); // CPF completado com zeros pelo SSW
+    expect(r.parcelas[1].pagamento).toMatchObject({ banco: "756", agencia: "4321", conta: "98765", forma: "DINHEIRO", valor: 300, conciliado: true });
+    expect(r.parcelas[3].pagamento).toMatchObject({ banco: "77", agencia: "1", forma: "TRANSF", favorecido: "11222333000181 FORNECEDOR" });
+    expect(r.parcelas[3].pagamento!.dataExtrato!.toISOString().slice(0, 10)).toBe("2026-12-01");
+    expect(r.parcelas[2]).toMatchObject({ parcela: 2, situacao: "CANC", documentoValido: false });
+    expect(r.totais).toMatchObject({ pendente: 1234.56, liquidado: 2300, despesas: 3584.56 });
+  });
+
+  it("recusa o arquivo se a soma não bater com o resumo do SSW ou se faltar o resumo", () => {
+    expect(() => lerRelatorioDespesas(relatorioDespesas(parcelas, { ajustarTotal: 0.5 }).toString("latin1"))).toThrow(/não confere/);
+    const cortado = texto().split("R E S U M O")[0];
+    expect(() => lerRelatorioDespesas(cortado)).toThrow(/resumo final/);
+  });
+
+  it("documento do SSW: CNPJ, CPF com zeros à esquerda e genérico", () => {
+    expect(documentoDoSsw("00052998224725")).toEqual({ documento: "52998224725", valido: true });
+    expect(documentoDoSsw("11444777000161")).toEqual({ documento: "11444777000161", valido: true });
+    expect(documentoDoSsw("00011111111111").valido).toBe(false);
   });
 });

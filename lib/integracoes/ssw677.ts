@@ -128,7 +128,17 @@ export async function importarRelatorio677(
 
       // Fornecedores com CNPJ/CPF válido: cria o que não existe (só nome e documento; nunca dados bancários).
       const docs = [...new Set(lancamentos.filter((l) => l.documentoValido).map((l) => l.documentoFornecedor))];
-      const existentes = new Map((await tx.fornecedor.findMany({ where: { empresaId, documento: { in: docs } } })).map((f) => [f.documento, f.id]));
+      const cadastrados = await tx.fornecedor.findMany({ where: { empresaId, documento: { in: docs } } });
+      const existentes = new Map(cadastrados.map((f) => [f.documento, f.id]));
+      // O relatório de despesas do SSW corta o nome do fornecedor; o 677 traz o nome inteiro: completa o cadastro.
+      const nomeInteiro = new Map(lancamentos.filter((l) => l.documentoValido).map((l) => [l.documentoFornecedor, l.nomeFornecedor]));
+      for (const f of cadastrados) {
+        const inteiro = nomeInteiro.get(f.documento);
+        if (inteiro && inteiro.length > f.nome.length && inteiro.startsWith(f.nome)) {
+          await tx.fornecedor.update({ where: { id: f.id }, data: { nome: inteiro } });
+          await auditar(tx, ator, "FORNECEDOR_NOME_COMPLETADO", "Fornecedor", f.id, { nome: f.nome }, { nome: inteiro, origem: "relatório 677 do SSW" });
+        }
+      }
       let fornecedoresNovos = 0;
       for (const l of lancamentos) {
         if (!l.documentoValido || existentes.has(l.documentoFornecedor)) continue;

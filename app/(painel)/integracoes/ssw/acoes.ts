@@ -6,6 +6,7 @@ import { exigirPermissao } from "@/lib/auth/sessao";
 import { auditar } from "@/lib/auditoria";
 import { lerPlanilha, interpretarLinhas, importarLinhas, sincronizarSimulador, lerData } from "@/lib/integracoes/ssw";
 import { decodificar, ehRelatorio677, importarRelatorio677 } from "@/lib/integracoes/ssw677";
+import { ehRelatorioDespesas, importarRelatorioDespesas } from "@/lib/integracoes/ssw-despesas";
 import { hojeSP, somarDias } from "@/lib/datas";
 
 const volta = (t: "ok" | "erro", m: string): never => redirect(`/integracoes/ssw?${t}=${encodeURIComponent(m)}`);
@@ -18,6 +19,22 @@ export async function importarPlanilha(fd: FormData) {
   if (arq.size > 15 * 1024 * 1024) volta("erro", "Planilha maior que 15 MB.");
   const conteudo = Buffer.from(await arq.arrayBuffer());
   const texto = /\.(csv|txt|sswweb)$/i.test(arq.name) ? decodificar(conteudo) : "";
+  if (texto && ehRelatorioDespesas(texto)) {
+    const vencidasDesde = lerData(String(fd.get("vencidasDesde") ?? "")) ?? somarDias(hojeSP(new Date()), -30);
+    let r: Awaited<ReturnType<typeof importarRelatorioDespesas>>;
+    try { r = await importarRelatorioDespesas(u.empresaId, u.ator, arq.name, texto, { vencidasDesde }); }
+    catch (e) { volta("erro", `Não consegui importar o relatório de despesas: ${e instanceof Error ? e.message : e}`); }
+    revalidatePath("/", "layout");
+    const partes = [
+      `Relatório de despesas: ${r!.parcelas} parcelas lidas e conferidas com os totais do SSW.`,
+      `${r!.contasNovas} contas novas, ${r!.contasAlteradas} alteradas, ${r!.baixadas} baixadas pela conciliação do SSW.`,
+      r!.pendentesAntigas ? `${r!.pendentesAntigas} pendentes vencidas há tempo no SSW ficaram numa lista para conferir.` : "",
+      r!.genericos ? `${r!.genericos} pendentes com fornecedor genérico aguardam o fornecedor na fila do 677.` : "",
+      r!.filaVinculada + r!.filaEncerrada + r!.filaReaberta ? `Fila do 677: ${r!.filaVinculada} ligados a contas, ${r!.filaEncerrada} encerrados (pagos ou cancelados no SSW)${r!.filaReaberta ? `, ${r!.filaReaberta} voltaram para a fila com o vencimento` : ""}.` : "",
+      r!.siglasSemFilial.length ? `Unidades sem filial: ${r!.siglasSemFilial.join(", ")}.` : "",
+    ].filter(Boolean);
+    volta("ok", partes.join(" "));
+  }
   if (texto && ehRelatorio677(texto)) {
     const desde = lerData(String(fd.get("desde") ?? "")) ?? somarDias(hojeSP(new Date()), -7);
     let r: Awaited<ReturnType<typeof importarRelatorio677>>;
